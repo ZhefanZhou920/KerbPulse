@@ -1,0 +1,28 @@
+# Local builds and package files
+/build/
+/dist/
+/bin/
+/obj/
+*.exe
+*.pdb
+*.zip
+
+# Local settings and driving data
+*.ini
+*.ld
+*.ldx
+*.csv
+*.log
+/telemetry/
+/sessions/
+/captures/
+
+# Workstation files
+.vs/
+.vscode/
+*.user
+*.suo
+Thumbs.db
+Desktop.ini
+.env
+.env.*
