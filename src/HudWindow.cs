@@ -15,7 +15,7 @@ using System.Reflection;
 [assembly: AssemblyTitle("KerbPulse · ACC HUD")]
 [assembly: AssemblyProduct("KerbPulse")]
 [assembly: AssemblyDescription("Read-only ACC pedal, tyre and suspension display")]
-[assembly: AssemblyVersion("1.0.2.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 namespace KerbPulse {
 internal static class Native {
     public const int Layer=0x80000, Tool=0x80, Through=0x20, NoActivate=0x08000000;
@@ -90,7 +90,8 @@ internal sealed class Prefs {
     public string Monitor="";
     public int X=18,Y=455,Zoom=100,Alpha=230,Panel=0,Units=0;
     public bool Locked,RawClutch,OnlyGame;
-    public bool AutoLock=true;
+    public bool AutoLock=true,Compare=true,InvertSteer;
+    public int SteeringScale=1000; // Raw full-lock magnitude, in thousandths.
     readonly string pathName;
     Prefs(string directory){pathName=Path.Combine(directory,"KerbPulse.ini");}
     public static int Clip(int v,int lo,int hi){return Math.Max(lo,Math.Min(hi,v));}
@@ -115,6 +116,9 @@ internal sealed class Prefs {
                     case "locked":a.Locked=v==1;break;
                     // Upgrade both legacy invert values to pedal travel. invert=1 was the v1.0 workaround.
                     case "rawClutch":a.RawClutch=v==1;break;
+                    case "steerFlip":a.InvertSteer=v==1;break;
+                    case "steerScale":a.SteeringScale=v>=100&&v<=12000?v:1000;break;
+                    case "compare":a.Compare=v!=0;break;
                     case "focus":a.OnlyGame=v==1;break;case "autolock":a.AutoLock=v==1;break;
                     case "units":a.Units=v==1000||v==1?v:0;break;
                 }
@@ -125,7 +129,8 @@ internal sealed class Prefs {
     public bool Save(){
         try{
             File.WriteAllLines(pathName,new[]{"monitor="+Monitor,"x="+X,"y="+Y,"zoom="+Zoom,"alpha="+Alpha,"panel="+Panel,
-                "locked="+(Locked?1:0),"rawClutch="+(RawClutch?1:0),"focus="+(OnlyGame?1:0),"autolock="+(AutoLock?1:0),"units="+Units});
+                "locked="+(Locked?1:0),"rawClutch="+(RawClutch?1:0),"focus="+(OnlyGame?1:0),"autolock="+(AutoLock?1:0),"units="+Units,
+                "steerFlip="+(InvertSteer?1:0),"steerScale="+SteeringScale,"compare="+(Compare?1:0)});
             return true;
         }catch(IOException){return false;}catch(UnauthorizedAccessException){return false;}
     }
@@ -175,11 +180,15 @@ internal sealed partial class Window : Form {
     float scale;
     Point origin,dragStart;
     double nextFocus,simStart,nextTop;
+    float negativePeak,positivePeak;
+    string peakSource="";
     public Window(EventWaitHandle signal,bool test,string prefix,Prefs settings){
         bring=signal;testing=test;
         unlock=new UnlockButton(RestoreEdit);
         prefs=settings;feed=new Feed(prefix);
         feed.RawClutch=prefs.RawClutch;feed.Units=prefs.Units;
+        feed.InvertSteer=prefs.InvertSteer;feed.SteerRange=prefs.SteeringScale/1000f;
+        history.Assists.Enabled=prefs.Compare;
         Text="KerbPulse · ACC HUD";
         FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;
         AutoScaleMode=AutoScaleMode.None;StartPosition=FormStartPosition.Manual;
@@ -230,7 +239,7 @@ internal sealed partial class Window : Form {
     }
     void LayoutHud(bool persist){
         var screen=Target();Rectangle r=screen.WorkingArea;
-        int H=PaintHUD.Height(prefs.Panel,prefs.Locked);
+        int H=PaintHUD.Height(prefs.Panel,prefs.Locked,prefs.Compare);
         float baseline=Math.Max(.90f,Math.Min(1.65f,screen.Bounds.Height/1260f));
         scale=Math.Min(baseline*prefs.Zoom/100f,Math.Min(r.Width/(float)PaintHUD.Width,r.Height/(float)H));
         Size size=new Size((int)Math.Ceiling(PaintHUD.Width*scale),(int)Math.Ceiling(H*scale));
@@ -279,8 +288,10 @@ internal sealed partial class Window : Form {
         }
         Sample s=feed.Tick(t);
         if(s==null)return;
+        if(s.RepeatedPacket&&history.Last.Active&&!sim)return;
         if(sim&&s.Active){sim=false;history.Clear();}
         if(sim)s=Sample.Simulate(t-simStart);
+        ObserveSteering(s);
         CheckAutoLock(s);
         var prev=history.Last;history.Push(s);
         bool view=!hiddenByUser&&(!prefs.OnlyGame||gameFront||sim||!prefs.Locked);
@@ -303,6 +314,38 @@ internal sealed partial class Window : Form {
         if(hiddenByUser)Hide();else if(prefs.OnlyGame&&!gameFront)RestoreEdit();else{Show();Redraw();}
     }
     void SetPanel(int value){prefs.Panel=value;LayoutHud(true);}
+    void ToggleCompare(){
+        prefs.Compare=!prefs.Compare;history.Assists.Enabled=prefs.Compare;LayoutHud(true);
+    }
+    void ObserveSteering(Sample s){
+        if(s.Status!=Mode.Live&&s.Status!=Mode.Pit)return;
+        if(s.SessionKey!=peakSource){negativePeak=positivePeak=0;peakSource=s.SessionKey;}
+        if(s.SpeedKmh<=5&&!float.IsNaN(s.RawSteer)){
+            negativePeak=Math.Max(-s.RawSteer,negativePeak);
+            positivePeak=Math.Max(s.RawSteer,positivePeak);
+        }
+    }
+    void SetSteering(bool invert,int range){
+        feed.InvertSteer=prefs.InvertSteer=invert;
+        prefs.SteeringScale=Prefs.Clip(range,100,12000);
+        feed.SteerRange=prefs.SteeringScale/1000f;
+        history.Clear();Save();TickHUD();Redraw();
+    }
+    void SteeringMenu(ToolStripItemCollection menuItems){
+        var root=Entry(menuItems,"转向校准",null);
+        var items=root.DropDownItems;
+        Entry(items,"反转左右方向",delegate{SetSteering(!prefs.InvertSteer,prefs.SteeringScale);},prefs.InvertSteer);
+        Entry(items,"当前满舵值  "+feed.SteerRange.ToString("0.000"),null).Enabled=false;
+        items.Add(new ToolStripSeparator());
+        Entry(items,"停车后左右打满，记录两侧峰值",null).Enabled=false;
+        Entry(items,"负向  "+negativePeak.ToString("0.000")+"    正向  "+positivePeak.ToString("0.000"),null).Enabled=false;
+        float peak=Math.Max(negativePeak,positivePeak);
+        Entry(items,"用双向峰值设定满舵",delegate{
+            SetSteering(prefs.InvertSteer,(int)Math.Round(peak*1000));
+        }).Enabled=peak>=.1f&&Math.Min(negativePeak,positivePeak)>=.8f*peak;
+        Entry(items,"清空峰值",delegate{negativePeak=positivePeak=0;});
+        Entry(items,"恢复默认方向与满舵值",delegate{SetSteering(false,1000);negativePeak=positivePeak=0;});
+    }
     void Demo(){
         sim=!sim;history.Clear();simStart=clock.Elapsed.TotalSeconds;hiddenByUser=false;
         if(sim)for(int i=150;i>0;i--)history.Push(Sample.Simulate(-i/30.0));
@@ -322,7 +365,8 @@ internal sealed partial class Window : Form {
         Entry(m,"锁定时仅在 ACC 前台显示",delegate{prefs.OnlyGame=!prefs.OnlyGame;Save();},prefs.OnlyGame);
         m.Add(new ToolStripSeparator());
         var modes=Entry(m,"显示内容",null);modes.ShortcutKeyDisplayString=Key(2);
-        for(int i=0;i<3;i++){int k=i;Entry(modes.DropDownItems,new[]{"全部","仅踏板与曲线","仅四轮数据"}[k],delegate{SetPanel(k);},prefs.Panel==k);}
+        for(int i=0;i<3;i++){int k=i;Entry(modes.DropDownItems,new[]{"全部","踏板与转向","仅四轮数据"}[k],delegate{SetPanel(k);},prefs.Panel==k);}
+        Entry(m,"显示近 5 秒与上圈对比",ToggleCompare,prefs.Compare);
         var size=Entry(m,"缩放　"+prefs.Zoom+"%",null);
         foreach(int i in new[]{65,75,85,100,115,130,155,180}){int k=i;Entry(size.DropDownItems,k+"%",delegate{prefs.Zoom=k;LayoutHud(true);},prefs.Zoom==k);}
         var opacity=Entry(m,"背景不透明度",null);
@@ -336,6 +380,7 @@ internal sealed partial class Window : Form {
             Entry(conversions.DropDownItems,k==0?"自动判断":k==1?"原始为毫米":"原始为米",delegate{prefs.Units=feed.Units=k;history.Clear();Save();},prefs.Units==k);
         }
         Entry(m,"离合显示原始值（反向）",delegate{prefs.RawClutch=feed.RawClutch=!prefs.RawClutch;history.Clear();Save();},prefs.RawClutch);
+        SteeringMenu(m);
         Entry(m,"模拟演示（非实测）",Demo,sim).Enabled=sim||!history.Last.Active;
         Entry(m,"重新连接 ACC",delegate{sim=false;feed.Reset();history.Clear();TickHUD();});
         m.Add(new ToolStripSeparator());

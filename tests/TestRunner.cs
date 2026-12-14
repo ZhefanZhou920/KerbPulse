@@ -11,7 +11,7 @@ internal static class TestRunner {
         string old=Path.Combine(dir,"Apex-HUD.ini"),current=Path.Combine(dir,"KerbPulse.ini");
         try {
             var defaults=Prefs.Read(dir);
-            if(defaults.RawClutch||defaults.Locked||!defaults.AutoLock)throw new Exception("Default settings");
+            if(defaults.RawClutch||defaults.Locked||!defaults.AutoLock||!defaults.Compare||defaults.InvertSteer||defaults.SteeringScale!=1000)throw new Exception("Default settings");
             string fixture="locked=1\nx=350\ny=380\nzoom=100\npanel=0\ninvert=0\nautolock=1\n";
             File.WriteAllText(old,fixture);
             var migrated=Prefs.Read(dir);
@@ -19,10 +19,11 @@ internal static class TestRunner {
                 throw new Exception("Legacy settings were not imported correctly");
             var copy=Prefs.Read(dir);
             copy.Zoom=130;copy.Locked=false;copy.RawClutch=true;
+            copy.InvertSteer=true;copy.SteeringScale=850;copy.Compare=false;
             if(!copy.Save()||!File.Exists(current)||File.ReadAllText(old)!=fixture)
                 throw new Exception("Writing the new settings must leave the old file intact");
             var readBack=Prefs.Read(dir);
-            if(readBack.Zoom!=130||readBack.Locked||!readBack.RawClutch)
+            if(readBack.Zoom!=130||readBack.Locked||!readBack.RawClutch||readBack.Compare||readBack.SteeringScale!=850||!readBack.InvertSteer)
                 throw new Exception("KerbPulse.ini must take precedence");
             Console.WriteLine("PASS clean defaults, legacy settings, save, reload and precedence");
             return migrated;
@@ -38,6 +39,7 @@ internal static class TestRunner {
         }
         try {
             if(HudFeedTest.Run(new string[0])!=0)return 1;
+            AssistWindowTest.Run();
             var settings=TestMigration();
             HudRenderTest.Run();
             if(args.Length==1)return HudUiTest.Run(settings);

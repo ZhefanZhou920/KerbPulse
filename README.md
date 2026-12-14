@@ -1,7 +1,7 @@
 # KerbPulse · 弯道脉搏
 
 **Assetto Corsa Competizione 的 Windows 实时遥测浮窗**
-在同一个画面里看清松刹、开油和四轮悬挂的变化。支持手柄和方向盘玩家，界面为简体中文。
+把转向、松刹、开油和电子辅助介入放在同一条时间轴上。出弯时可以对照上一圈同一位置的车速。支持手柄和方向盘玩家，界面为简体中文。
 
 [下载 Windows x64 版](https://github.com/ZhefanZhou920/KerbPulse/releases/latest) · [使用说明](docs/使用说明.txt) · [开发路线图](ROADMAP.md) · [开发任务](https://github.com/ZhefanZhou920/KerbPulse/issues)
 
@@ -9,7 +9,7 @@
   <img src="docs/preview.png" width="410" alt="KerbPulse 模拟演示，踏板曲线与四轮胎芯温度和悬挂行程">
 </p>
 
-<p align="center"><sub>Ferrari 296 GT3 · 演示数据</sub></p>
+<p align="center"><sub>KerbPulse 1.1.0 · Ferrari 296 GT3 · 模拟演示</sub></p>
 
 ## 开始驾驶
 
@@ -18,23 +18,30 @@
 3. 用窗口或无边框模式进入 ACC 驾驶。读到游戏数据后，面板自动退出演示。
 4. 锁定后面板允许鼠标穿透。想挪位置时，点右上角绿色「解锁」。
 
-**从 Apex ACC HUD 升级**　先退出旧版。把 `KerbPulse.exe` 放在旧版 `Apex-HUD.ini` 旁边即可沿用原布局。新设置写到 `KerbPulse.ini`，保留旧文件。
+**从旧版升级**　先退出旧版，再将新版 `KerbPulse.exe` 放到原文件夹。程序优先读取同目录的 `KerbPulse.ini`，也能沿用旧版 `Apex-HUD.ini`。改动只写入 `KerbPulse.ini`。
 
 ## 读懂面板
 
 | 显示 | 练习时可以观察什么 |
 | --- | --- |
 | 油门、刹车、离合 | 最近 5 秒的输入曲线。留意松刹最后一段是否突然掉到零，以及出弯开始给油的时机。 |
-| 四轮胎芯温度 | 对照同一弯前后的左右轮温差。橙色用来识别温度通道。 |
+| 方向盘和黄色转向曲线 | 向上为右转，向下为左转。与上方踏板曲线共用时间轴，可以看出开始转向时还剩多少刹车。 |
+| TC 与 ABS | 数字显示设定档位。实际介入时，TC 亮绿灯，ABS 亮红灯。上方绿条和下方红条分别标出历史介入时段。 |
+| 近 5 秒和上圈 | 显示本段的 ABS、TC 累计介入时长和终点车速。两圈按相同起止位置对齐，上一圈经过该段的用时可能不同。 |
+| 四轮状态 | 胎芯温度和刹车盘温度均为 °C。胎压以 psi 显示，保留一位小数。 |
 | 四轮悬挂行程 | 观察重刹或压路肩时前后轮行程的变化。蓝色数字以毫米显示，保留负值。 |
 
 读数来自 ACC 共享内存。离合松开显示 0%，踩到底显示 100%。启用自动离合时，游戏也可能改变读数。悬挂原始单位按连续多帧的数量级推断，可在右键菜单手动指定。
+
+**校准转向**　默认按游戏输入的 ±1 显示百分比。方向盘图案的旋转是示意，不能当作实际车轮转角。若左右相反，在右键菜单「转向校准」中勾选「反转左右方向」。若幅度不符，停车后清空峰值，再向两侧打满，重新打开菜单应用双向峰值。两侧差距过大时不会允许应用。
+
+**上圈对比**　面板按 ACC 提供的赛道进度，在同一场次、同一车型与赛道的相邻圈中寻找可比路段。需要持续采集有效路段并跨过计时线。进站、暂停、断线、无效圈或位置突变会中断对比。菜单可关闭「显示近 5 秒与上圈对比」，同时释放对比数据。短暂介入可能落在两次采样之间，时长为估计值。
 
 | 快捷键 | 操作 |
 | --- | --- |
 | Ctrl + Shift + F8 | 显示或隐藏 |
 | Ctrl + Shift + F9 | 锁定或解锁 |
-| Ctrl + Shift + F10 | 切换完整、踏板、四轮布局 |
+| Ctrl + Shift + F10 | 切换完整、踏板与转向、四轮布局 |
 | Ctrl + Shift + F11 | 退出 |
 
 快捷键冲突时，双击 Windows 托盘图标即可显示并解锁面板。
@@ -50,12 +57,14 @@
 
 程序生成在 `build/KerbPulse.exe`。默认测试使用隔离的模拟共享内存，检查踏板方向、四轮顺序、行程单位、断线重连、旧配置迁移和六种渲染状态。运行 `.\test.cmd ui` 还会短暂显示测试窗口，验证按钮、穿透和快捷键处理。
 
-**验证范围**　1.0.2 已通过模拟数据和 Windows 窗口测试，仍需在实际 ACC 驾驶中复核离合和悬挂读数。方向盘图、赛道图和最快圈教练均在[开发计划](ROADMAP.md)中。
+**验证范围**　1.1.0 通过了模拟共享内存、同路段插值、Windows 窗口与离线记录回放测试。离线回放是开发验证步骤。实际驾驶中的转向正负、量程和介入时机仍待复核。赛道图与最快圈教练见[开发计划](ROADMAP.md)。
 
 ## 数据与实现
 
-程序只读本机 ACC 共享内存，保留短时曲线供绘图，不写游戏文件、不上传或保存跑圈记录。通道定义参考 [ACC Shared Memory Documentation v1.8.12](https://github.com/rrennoir/PyAccSharedMemory/blob/main/ACCSharedMemoryDocumentationV1.8.12.pdf)。
+程序只读本机 ACC 共享内存。五秒曲线和上圈对比数据仅在内存中处理，退出即清空。程序不写游戏文件、不上传数据、不把跑圈记录写入磁盘。通道定义参考 [ACC Shared Memory Documentation v1.8.12](https://github.com/rrennoir/PyAccSharedMemory/blob/main/ACCSharedMemoryDocumentationV1.8.12.pdf)。
 
 - [HudFeed.cs](src/HudFeed.cs) 负责采样、有效性检查、单位转换和历史曲线。
+- [AssistWindow.cs](src/AssistWindow.cs) 计算时长，并按赛道位置插值对比上圈。
+- [HudSteering.cs](src/HudSteering.cs) 绘制方向盘、回正标记和刻度。
 - [HudPaint.cs](src/HudPaint.cs) 与 [HudCar.cs](src/HudCar.cs) 绘制数据和车辆俯视图。
 - [HudWindow.cs](src/HudWindow.cs) 管理浮窗、独立解锁按钮、托盘和设置。

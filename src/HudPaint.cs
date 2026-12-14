@@ -16,15 +16,18 @@ internal sealed class PaintHUD : IDisposable {
         var r=locked?UnlockArea:LockArea;
         return Rectangle.Round(new RectangleF(scale*r.Left,scale*r.Top,scale*r.Width,scale*r.Height));
     }
-    public static int Height(int panel,bool locked){return 42+(panel!=Chassis?143:0)+(panel!=Pedals?162:0)+(locked?0:29);}
+    const int WheelHeight=215;
+    static int InputsEnd(bool compare){return compare?300:253;}
+    public static int Height(int panel,bool locked,bool compare=true){
+        return (panel==Chassis?42:InputsEnd(compare))+(panel==Pedals?0:WheelHeight)+(locked?0:29);
+    }
     static Color C(int rgb){return Color.FromArgb(255,(rgb>>16)&255,(rgb>>8)&255,rgb&255);}
     readonly Color text=C(0xF4F6FA),muted=C(0xB1BCCA),dim=C(0x778292),line=Color.FromArgb(82,128,144,163);
-    readonly Color amber=C(0xFFCB7C),blue=C(0x80CBFF);
+    readonly Color amber=C(0xFFCB7C),blue=C(0x80CBFF),gold=C(0xFFDB67),disc=C(0xFFA38F);
     readonly Color[] accents={C(0x52EAC0),C(0xFF6155),C(0xAC9BFF)};
     readonly string[] positions={"FL","FR","RL","RR"};
     readonly string[] names={"油门","刹车","离合"};
     readonly Dictionary<string,Font> fonts=new Dictionary<string,Font>();
-    readonly PointF[] stroke=new PointF[700];
     readonly StringFormat sf=new StringFormat(StringFormat.GenericTypographic);
     Graphics g;
     Bitmap car;
@@ -97,30 +100,89 @@ internal sealed class PaintHUD : IDisposable {
         if(!locked)for(int i=0;i<3;i++)Dot(326+7*i,21,1.7f,text);
         Line(14,41,346,41,line);
     }
+    // All graphs use the same five-second clock. Unknown values break the line.
+    static float TimeX(History h,double time,float x,float width){
+        return x+width*(1f-(float)(h.Last.Time-time)/5f);
+    }
     void Trace(History h,int idx,float x,float y,float w,float height,Color ink){
-        int n=0;bool wheel=idx>2;
+        bool wheel=idx>=3,steering=idx<0;
         float lastX=0,lastY=0;
-        foreach(Sample f in h.Items){
-            float value=wheel?(f.Travel[idx-3]+20)/120:f.Pedal[idx];
-            if(float.IsNaN(value))continue;
-            float xx=x+w*(1-(float)(h.Last.Time-f.Time)/5f),yy=y+height*(1-Math.Max(0,Math.Min(1,value)));
-            if(n==stroke.Length)break;
-            stroke[n++]=new PointF(xx,yy);lastX=xx;lastY=yy;
-        }
-        if(n>=2){
-            using(var path=new GraphicsPath()){
-                var pts=new PointF[n];Array.Copy(stroke,pts,n);path.AddLines(pts);
-                using(Pen p=new Pen(ink,wheel?1.4f:2.1f)){
-                    p.LineJoin=LineJoin.Round;p.StartCap=LineCap.Round;p.EndCap=LineCap.Round;g.DrawPath(p,path);
+        bool started=false;
+        using(var path=new GraphicsPath()){
+            foreach(Sample f in h.Items){
+                float value=steering?(f.Steer+1f)*.5f:wheel?(f.Travel[idx-3]+20)/120:f.Pedal[idx];
+                if(float.IsNaN(value)){started=false;continue;}
+                float xx=TimeX(h,f.Time,x,w),yy=y+height*(1-Math.Max(0,Math.Min(1,value)));
+                if(started)path.AddLine(lastX,lastY,xx,yy);
+                else path.StartFigure();
+                started=true;lastX=xx;lastY=yy;
+            }
+            if(path.PointCount>=2){
+                using(Pen p=new Pen(ink,wheel?1.4f:2f)){
+                    p.LineJoin=LineJoin.Round;p.StartCap=LineCap.Round;p.EndCap=LineCap.Round;
+                    g.DrawPath(p,path);
                 }
-                if(!wheel){
-                    path.AddLine(lastX,lastY,lastX,y+height);path.AddLine(lastX,y+height,pts[0].X,y+height);
+                if(!wheel&&!steering){
+                    path.AddLine(lastX,lastY,lastX,y+height);path.AddLine(lastX,y+height,TimeX(h,h.Items.Peek().Time,x,w),y+height);
                     path.CloseFigure();
-                    using(var b=new LinearGradientBrush(new RectangleF(x,y-1,w,height+3),Color.FromArgb(51,ink),Color.FromArgb(1,ink),90f))g.FillPath(b,path);
+                    using(var b=new LinearGradientBrush(new RectangleF(x,y-1,w,height+3),Color.FromArgb(48,ink),Color.FromArgb(1,ink),90f))g.FillPath(b,path);
                 }
             }
         }
-        if(n>0)Dot(lastX,lastY,wheel?1.9f:2.55f,ink);
+        if(started)Dot(lastX,lastY,wheel?1.85f:2.55f,ink);
+    }
+    const float Left=17,Right=251,Span=Right-Left;
+    void Highlight(float start,float end,bool tc,Color color){
+        float width=Math.Max(1.6f,end-start);
+        start=Math.Min(start,Right-width);
+        Rect(start,101,width,57,Color.FromArgb(36,color));
+        Rect(start,tc?96:160,width,3.6f,color);
+    }
+    void Events(History h,bool tc,Color color){
+        float start=-1;
+        foreach(Sample p in h.Items){
+            bool on=(tc?p.TcActive:p.AbsActive)==true;
+            if(on&&start<0)start=TimeX(h,p.Time,Left,Span);
+            if(!on&&start>=0){
+                Highlight(start,TimeX(h,p.Time,Left,Span),tc,color);start=-1;
+            }
+        }
+        if(start>=0)Highlight(start,Right,tc,color);
+    }
+    void AssistLight(string name,int level,bool? on,int y,Color ink){
+        bool lit=on==true;
+        Color fg=lit?C(0x10151B):on.HasValue?text:dim;
+        using(var box=Round(269,y-13,76,26,5))
+        using(var fill=new SolidBrush(lit?ink:C(0x282E38)))g.FillPath(fill,box);
+        Dot(278,y,3,lit?fg:on.HasValue?C(0x525B6B):dim);
+        Text(name,286,y-.5f,13,fg,true);
+        Text(level>=0?level.ToString():"—",338,y-.5f,14,fg,true,2);
+    }
+    static string Duration(double seconds){
+        return double.IsNaN(seconds)?"—":seconds.ToString("0.00",CultureInfo.InvariantCulture)+" s";
+    }
+    static string Speed(float kmh){return float.IsNaN(kmh)?"—":Math.Round(kmh).ToString("0");}
+    void StatsRow(int y,string label,double abs,double tc,float kmh,bool prior){
+        Color main=prior?muted:text;
+        Text(label,15,y,12,main,true,0,true);
+        Text("ABS",66,y,11,prior?dim:accents[1],true);
+        Text(Duration(abs),143,y,13,main,true,2);
+        Text("TC",160,y,11,prior?dim:accents[0],true);
+        Text(Duration(tc),225,y,13,main,true,2);
+        Text(Speed(kmh),307,y,14,main,true,2);
+        Text("km/h",345,y,11,muted,false,2);
+    }
+    void Comparison(History h){
+        var a=h.Assists;var f=h.Last;
+        Line(15,248,345,248,line);
+        StatsRow(262,"近 5 秒",a.AbsSeconds,a.TcSeconds,f.Active?f.SpeedKmh:float.NaN,false);
+        if(a.Matched)StatsRow(283,"上圈",a.PrevAbsSeconds,a.PrevTcSeconds,a.PrevSpeedKmh,true);
+        else{
+            Text("上圈",15,283,12,muted,true,0,true);
+            string info=!f.Active?"等待驾驶数据":f.Status==Mode.Demo?"实测时按赛道位置对齐":f.Status!=Mode.Live?"仅对比自行驾驶的有效路段":
+                f.ValidLap==false?"本圈无效":!f.ValidLap.HasValue||float.IsNaN(f.Progress)?"暂无有效定位":"等待上圈同一路段数据";
+            Text(info,66,283,11.5f,muted,false,0,true);
+        }
     }
     void InputPanel(History hist){
         Sample f=hist.Last;
@@ -130,17 +192,32 @@ internal sealed class PaintHUD : IDisposable {
             Text(f.Active?Math.Round(f.Pedal[k]*100).ToString("0")+"%":"—",x+103,62,21,text,true,2);
             Rect(x,81,103,5,C(0x363C48));if(f.Active&&f.Pedal[k]>0)Rect(x,81,103*f.Pedal[k],5,accents[k]);
         }
-        float left=17,right=343,y=101,bottom=158;
-        for(int i=0;i<=5;i++){float xx=left+(right-left)*i/5;Line(xx,y,xx,bottom,line,.7f);}
-        for(int i=0;i<=2;i++){float yy=y+(bottom-y)*i/2;Line(left,yy,right,yy,line,.8f);}
+        for(int i=0;i<=5;i++){
+            float xx=Left+Span*i/5;
+            Line(xx,101,xx,158,line,.7f);Line(xx,175,xx,222,line,.7f);
+        }
+        for(int i=0;i<=2;i++){
+            Line(Left,101+28.5f*i,Right,101+28.5f*i,line,.8f);
+            Line(Left,175+23.5f*i,Right,175+23.5f*i,i==1?dim:line,i==1?1:.8f);
+        }
         if(f.Active){
-            for(int k=2;k>=0;k--)Trace(hist,k,left,y,right-left,bottom-y,accents[k]);
+            Events(hist,true,accents[0]);Events(hist,false,accents[1]);
+            for(int k=2;k>=0;k--)Trace(hist,k,Left,101,Span,57,accents[k]);
+            Trace(hist,-1,Left,175,Span,47,gold);
         }else{
             string msg=f.Status==Mode.Denied?"请用相同权限运行 ACC 与面板":f.Status==Mode.Replay?"游戏回放期间不显示实时输入":f.Status==Mode.Paused?"暂停中，等待恢复驾驶":f.Status==Mode.Stale?"信号中断，正在重新连接":f.Status==Mode.Invalid?"请核对 ACC 版本及通道":"进入驾驶后自动连接";
-            Text(msg,180,129,14,muted,false,1,true);
+            Text(msg,134,129,13,muted,false,1,true);
         }
-        Text("−5 s",15,170,11,muted,false);
-        Text("现在",345,170,11,muted,false,2,true);
+        AssistLight("TC",f.TcLevel,f.TcActive,111,accents[0]);
+        AssistLight("ABS",f.AbsLevel,f.AbsActive,146,accents[1]);
+        HudSteering.Draw(g,307,195,68,f.Active?f.Steer:float.NaN);
+        int angle=float.IsNaN(f.Steer)?0:(int)Math.Round(f.Steer*100);
+        string dir=!f.Active||float.IsNaN(f.Steer)?"—":angle==0?"回正":(angle<0?"左 ":"右 ")+Math.Abs(angle)+"%";
+        Text(dir,307,236,13,gold,true,1,true);
+        Text("−5 s",15,236,11.5f,muted);
+        Text("转向   ↑ 右   ↓ 左",134,236,11.5f,gold,true,1,true);
+        Text("现在",253,236,11.5f,muted,false,2,true);
+        if(hist.Assists.Enabled)Comparison(hist);
     }
     void Car(float scale,int y){
         int pixels=(int)Math.Ceiling(68*scale);
@@ -157,27 +234,36 @@ internal sealed class PaintHUD : IDisposable {
     }
     void Wheels(History hist,int y,float scale){
         Sample f=hist.Last;
-        Text("胎芯温度",16,y+12,12,amber,true,0,true);
-        Text("悬挂行程",344,y+12,12,blue,true,2,true);
-        Line(77,y+12,135,y+12,line);Line(225,y+12,283,y+12,line);
-        Car(scale,y+19);
+        Text("胎芯温度",16,y+15,12,amber,true,0,true);
+        Text("胎压",117,y+15,12,text,true,1,true);
+        Text("刹车盘温度",213,y+15,12,disc,true,1,true);
+        Text("悬挂行程",344,y+15,12,blue,true,2,true);
+        Car(scale,y+53);
         for(int k=0;k<4;k++){
             bool right=k%2!=0;
-            float x=right?230:16,top=y+26+66*(k/2);
+            float x=right?230:16,top=y+29+90*(k/2);
             float t=f.Temp[k],travel=f.Travel[k];
             string temp=f.Active&&!float.IsNaN(t)?Math.Round(t).ToString("0")+"°C":"—";
             string mm=f.Active&&!float.IsNaN(travel)?travel.ToString("0.0",CultureInfo.InvariantCulture):"—";
-            Text(positions[k],x,top+12,15,text,true);
-            Text(temp,x+113,top+11,20,amber,true,2);
+            string psi=f.Active&&!float.IsNaN(f.Pressure[k])?f.Pressure[k].ToString("0.0",CultureInfo.InvariantCulture):"—";
+            string rotor=f.Active&&!float.IsNaN(f.BrakeTemp[k])?Math.Round(f.BrakeTemp[k]).ToString("0")+"°C":"—";
+            Text(positions[k],x,top+11,15,text,true);
+            Text(temp,x+113,top+10,18,amber,true,2);
+            Text("胎压",x,top+31,11.5f,muted,false,0,true);
+            Text(psi,x+86,top+30,15,text,true,2);
+            Text("psi",x+113,top+31,11.5f,muted,false,2);
+            Text("刹车盘",x,top+50,11.5f,muted,false,0,true);
+            Text(rotor,x+113,top+49,15,disc,true,2);
             float sparkWidth=mm.Length>4?30:38;
-            Text(mm,x+86,top+38,mm.Length>4?14:17,blue,true,2);Text("mm",x+113,top+39,11,muted,false,2);
-            Line(x,top+46,x+sparkWidth,top+46,line);
-            if(f.Active)Trace(hist,k+3,x,top+27,sparkWidth,22,blue);
-            if(k<2)Line(x,top+58,x+114,top+58,line);
+            Text(mm,x+86,top+69,mm.Length>4?13:15,blue,true,2);Text("mm",x+113,top+70,11,muted,false,2);
+            Line(x,top+76,x+sparkWidth,top+76,line);
+            if(f.Active)Trace(hist,k+3,x,top+60,sparkWidth,18,blue);
+            if(k<2)Line(x,top+85,x+114,top+85,line);
         }
     }
     public void Render(Graphics canvas,History history,float scale,bool locked,int panel,int alpha){
-        g=canvas;int height=Height(panel,locked);g.ResetTransform();g.Clear(Color.Transparent);
+        bool compare=history.Assists.Enabled;
+        g=canvas;int height=Height(panel,locked,compare);g.ResetTransform();g.Clear(Color.Transparent);
         g.SmoothingMode=SmoothingMode.AntiAlias;g.TextRenderingHint=TextRenderingHint.AntiAliasGridFit;
         g.ScaleTransform(scale,scale);
         using(var shape=Round(.7f,.7f,Width-1.4f,height-1.4f,13)){
@@ -186,8 +272,8 @@ internal sealed class PaintHUD : IDisposable {
         }
         Header(history.Last,locked);
         if(panel!=Chassis)InputPanel(history);
-        if(panel==Full)Line(15,184,345,184,line);
-        if(panel!=Pedals)Wheels(history,panel==Full?185:43,scale);
+        if(panel==Full)Line(15,InputsEnd(compare)-1,345,InputsEnd(compare)-1,line);
+        if(panel!=Pedals)Wheels(history,panel==Full?InputsEnd(compare):42,scale);
         if(!locked){
             Line(15,height-29,345,height-29,line);
             Text("拖动定位  ·  右键菜单",15,height-15,12,muted,false,0,true);

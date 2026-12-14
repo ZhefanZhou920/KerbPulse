@@ -8,6 +8,13 @@ namespace KerbPulse {
 internal enum Mode { Waiting, Live, Pit, Paused, Replay, Stale, Denied, Invalid, Demo, Auto }
 internal sealed class Sample {
     public readonly float[] Pedal=new float[3], Temp=new float[4], Travel=new float[4];
+    public readonly float[] Pressure=UnknownWheels(),BrakeTemp=UnknownWheels();
+    public float RawSteer=float.NaN,Steer=float.NaN,SpeedKmh=float.NaN,Progress=float.NaN;
+    public bool? AbsActive,TcActive,ValidLap;
+    public bool RepeatedPacket;
+    public int AbsLevel=-1,TcLevel=-1,Lap=-1;
+    public string SessionKey="";
+    static float[] UnknownWheels(){return new[]{float.NaN,float.NaN,float.NaN,float.NaN};}
     public double Time;
     public Mode Status;
     public string Model="";
@@ -27,17 +34,31 @@ internal sealed class Sample {
         }
     }}
     public Sample(double time,Mode status){Time=time;Status=status;}
-    // Explicitly opt-in, fictitious waveform; never replaces disconnected data.
+    static double Smooth(double value){
+        double t=Math.Max(0,Math.Min(1,value));
+        return t*t*(3-2*t);
+    }
+    // One synthetic left-right sequence. It is opt-in and has no lap identity.
     public static Sample Simulate(double t) {
         var f=new Sample(t,Mode.Demo);f.Model="296 GT3";
-        double p=(t%7+7)%7;
-        double gas=p<1.55?1:p<1.78?(1.78-p)/.23:p<4.54?0:p<6.36?(p-4.54)/1.82:1;
-        double brake=p<1.76?0:p<1.94?(p-1.76)/.18:p<3.02?1:p<4.52?Math.Pow((4.52-p)/1.5,1.45):0;
+        double p=(t%9+9)%9;
+        double gas=1-Smooth((p-.85)/.24)+.19*(Smooth((p-3.25)/.52)-Smooth((p-3.90)/.46))
+            +Smooth((p-4.38)/1.75);
+        double brake=Smooth((p-1.08)/.23)*Math.Pow(1-Math.Max(0,Math.Min(1,(p-2.18)/1.1)),1.28);
+        double steer=-.44*Smooth((p-2.12)/1.19)+.98*Smooth((p-3.52)/1.39)-.54*Smooth((p-5.09)/1.32);
         f.Pedal[0]=(float)gas;f.Pedal[1]=(float)brake;f.Pedal[2]=0;
+        f.RawSteer=f.Steer=(float)steer;
+        f.SpeedKmh=(float)(205+11*Smooth(p/1.1)-106*Smooth((p-1.1)/2.38)+95*Smooth((p-4.6)/4.4));
+        f.AbsLevel=3;f.TcLevel=4;
+        f.AbsActive=(p>=1.36&&p<1.72)||(p>=1.83&&p<2.13)||(p>=2.24&&p<2.39);
+        f.TcActive=(p>=4.96&&p<5.13)||(p>=5.25&&p<5.52);
+        double heat=Smooth((p-1.1)/1.86)*(1-Smooth((p-3)/6));
         for(int i=0;i<4;i++){
             double side=(i%2==0?1:-1),axle=i<2?1:-1;
-            f.Temp[i]=(float)(82+side*2.1+axle*1.4+2.6*Math.Sin(.65*t+i));
-            f.Travel[i]=(float)(28-axle*6+side*7*Math.Cos(t*1.2)+axle*(11*brake-5*gas)+3*Math.Sin(16*t+i)+1.8*Math.Cos(t*33+i));
+            f.Temp[i]=(float)(82+side*2.1+axle*1.4+2.6*Math.Sin(2*Math.PI*p/9+i));
+            f.Pressure[i]=(float)(26.4+.16*side+.11*axle+.026*(f.Temp[i]-82));
+            f.BrakeTemp[i]=(float)(310+axle*28+side*7+(280+axle*65)*heat);
+            f.Travel[i]=(float)(28-axle*6+side*17*steer+axle*(11*brake-5*gas)+3*Math.Sin(16*t+i)+1.8*Math.Cos(t*33+i));
         }
         return f;
     }
@@ -47,13 +68,15 @@ internal sealed class Feed : IDisposable {
     readonly string prefix;
     MemoryMappedViewAccessor phys,graph,stat;
     readonly byte[] frame=new byte[420];
-    readonly byte[] name=new byte[66];
-    double retryAt=-1,lastChange=-1,opened=-1,lastInfo=-10;
+    readonly byte[] identity=new byte[132],previous=new byte[132];
+    double retryAt=-1,lastChange=-1,opened=-1;
     int packet,autoScale,guess,count;
-    string model="";
+    int previousSession=-1,previousIndex=-1;
+    string model="",venue="",sessionKey="";
     bool moving;
     Mode idle=Mode.Waiting;
-    public bool RawClutch;
+    public bool RawClutch,InvertSteer;
+    public float SteerRange=1f;
     public int Units;  // 0 auto, 1 raw millimetres, 1000 raw metres
     public int Effective {get{return Units==0?autoScale:Units;}}
     public Feed(string pagePrefix){prefix=pagePrefix;}
@@ -63,7 +86,8 @@ internal sealed class Feed : IDisposable {
     }
     public void Dispose() {
         if(phys!=null)phys.Dispose();if(graph!=null)graph.Dispose();if(stat!=null)stat.Dispose();
-        phys=graph=stat=null;model="";moving=false;autoScale=guess=count=0;lastInfo=-10;
+        phys=graph=stat=null;model=venue=sessionKey="";moving=false;autoScale=guess=count=0;
+        previousSession=previousIndex=-1;
     }
     public void Reset(){Dispose();idle=Mode.Waiting;retryAt=-1;}
     static bool InRange(float n,float lo,float hi){return n>=lo&&n<=hi;}
@@ -75,12 +99,33 @@ internal sealed class Feed : IDisposable {
         if(candidate!=guess){count=0;guess=candidate;}
         if(++count>=5)autoScale=candidate;
     }
-    string Model(){
-        stat.ReadArray<byte>(68,name,0,name.Length);
-        string id=Encoding.Unicode.GetString(name).Split('\0')[0].ToLowerInvariant().Trim();
-        if(id=="ferrari_296_gt3")return "296 GT3";
-        if(id.StartsWith("ferrari_"))return "Ferrari";
-        return "ACC";
+    static bool? Flag(int value){return value==0?false:value==1?true:(bool?)null;}
+    static int Level(int value){return value>=0&&value<=20?value:-1;}
+    bool? Intervention(int scalarOffset){
+        // ACC fills the physics floats. The duplicate integers can remain zero.
+        // Graphics-page selectors are setup levels, never intervention signals.
+        float scalar=Read(scalarOffset);
+        if(!InRange(scalar,0,1))return null;
+        return scalar>0;
+    }
+    void ReadIdentity(int session,int index){
+        // Only the car and track IDs, before any driver name. Decode only on change.
+        stat.ReadArray<byte>(68,identity,0,identity.Length);
+        bool changed=model.Length==0;
+        for(int i=0;!changed&&i<identity.Length;i++)changed=identity[i]!=previous[i];
+        if(changed){
+            Array.Copy(identity,previous,identity.Length);
+            string car=Encoding.Unicode.GetString(identity,0,66).Split('\0')[0].Trim();
+            string track=Encoding.Unicode.GetString(identity,66,66).Split('\0')[0].Trim();
+            string id=car.ToLowerInvariant();
+            model=id=="ferrari_296_gt3"?"296 GT3":id.StartsWith("ferrari_")?"Ferrari":"ACC";
+            venue=car.Length==0||track.Length==0?"":car+"|"+track;
+            autoScale=guess=count=0;
+        }
+        if(changed||session!=previousSession||index!=previousIndex){
+            sessionKey=venue.Length==0||session<0?"":venue+"|"+session+"|"+index;
+            previousSession=session;previousIndex=index;
+        }
     }
     Sample Waiting(double now,Mode state){return new Sample(now,state){Model=model};}
     Sample Disconnect(double now,Mode state){
@@ -90,14 +135,11 @@ internal sealed class Feed : IDisposable {
         if(now<retryAt)return Waiting(now,idle);
         try {
             if(phys==null){
-                phys=Open(prefix+"physics",420);graph=Open(prefix+"graphics",1260);stat=Open(prefix+"static",200);
+                phys=Open(prefix+"physics",frame.Length);graph=Open(prefix+"graphics",1412);stat=Open(prefix+"static",200);
                 packet=phys.ReadInt32(0);lastChange=opened=now;moving=false;
             }
-            if(now-lastInfo>.9){
-                string next=Model();
-                if(model!=next){autoScale=guess=count=0;model=next;}
-                lastInfo=now;
-            }
+            int graphicsPacket=graph.ReadInt32(0);
+            ReadIdentity(graph.ReadInt32(8),graph.ReadInt32(1320));
             int status=graph.ReadInt32(4);
             if(status!=2){
                 Mode paused=status==3?Mode.Paused:status==1?Mode.Replay:Mode.Waiting;
@@ -119,7 +161,25 @@ internal sealed class Feed : IDisposable {
             if(!moving)return Waiting(now,Mode.Waiting);
             bool pit=graph.ReadInt32(160)!=0||graph.ReadInt32(1236)!=0;
             Mode mode=BitConverter.ToInt32(frame,416)!=0?Mode.Auto:pit?Mode.Pit:Mode.Live;
-            var f=new Sample(now,mode){Model=model};
+            var f=new Sample(now,mode){Model=model,RepeatedPacket=!fresh};
+            f.SessionKey=sessionKey;
+            int completed=graph.ReadInt32(132);
+            f.Lap=completed>=0?completed:-1;
+            float progress=graph.ReadSingle(248);
+            f.Progress=InRange(progress,0,1)?progress:float.NaN;
+            f.ValidLap=Flag(graph.ReadInt32(1408));
+            f.TcLevel=Level(graph.ReadInt32(1268));
+            f.AbsLevel=Level(graph.ReadInt32(1280));
+            if(graphicsPacket!=graph.ReadInt32(0))return null;
+            float steer=Read(24),speed=Read(28);
+            if(InRange(steer,-12f,12f)){
+                f.RawSteer=steer;
+                if(InRange(SteerRange,.01f,12f))
+                    f.Steer=(InvertSteer?-1:1)*Math.Max(-1f,Math.Min(1f,steer/SteerRange));
+            }
+            f.SpeedKmh=InRange(speed,0,500)?speed:float.NaN;
+            f.TcActive=Intervention(204);
+            f.AbsActive=Intervention(252);
             f.Pedal[0]=Read(4);f.Pedal[1]=Read(8);
             // ACC reports 1 when engaged. Show pedal depression, 0 when released.
             float clutch=Read(364);
@@ -131,6 +191,9 @@ internal sealed class Feed : IDisposable {
             double maxAbs=0;
             for(int i=0;i<4;i++){
                 float temperature=Read(152+i*4),raw=Read(184+i*4);
+                float pressure=Read(88+i*4),disc=Read(348+i*4);
+                f.Pressure[i]=InRange(pressure,0,80)?pressure:float.NaN;
+                f.BrakeTemp[i]=InRange(disc,-50,2000)?disc:float.NaN;
                 f.Temp[i]=InRange(temperature,-50,230)?temperature:float.NaN;
                 if(InRange(raw,-400,400))maxAbs=Math.Max(maxAbs,Math.Abs(raw));
                 f.Travel[i]=raw;
@@ -148,16 +211,18 @@ internal sealed class Feed : IDisposable {
     }
 }
 internal sealed class History {
+    public readonly AssistWindow Assists=new AssistWindow();
     public readonly Queue<Sample> Items=new Queue<Sample>(360);
     public Sample Last=new Sample(0,Mode.Waiting);
-    public void Clear(){Items.Clear();}
+    public void Clear(){Items.Clear();Assists.Clear();}
     public void Push(Sample now){
         if(!now.Active||now.Time-Last.Time>.45||now.Time<Last.Time||now.Model!=Last.Model||
-           (now.Status==Mode.Demo)!=(Last.Status==Mode.Demo))Clear();
+           now.SessionKey!=Last.SessionKey||(now.Status==Mode.Demo)!=(Last.Status==Mode.Demo))Clear();
         if(now.Active){
             while(Items.Count>0&&Items.Peek().Time<now.Time-5)Items.Dequeue();
             Items.Enqueue(now);
         }
+        if(now.Active)Assists.Push(now);
         Last=now;
     }
 }

@@ -57,6 +57,10 @@ internal static class HudFeedTest {
             var bytes=Encoding.Unicode.GetBytes(model.PadRight(33,'\0'));
             S.WriteArray<byte>(68,bytes,0,66);
         }
+        public void Track(string track) {
+            var bytes=Encoding.Unicode.GetBytes(track.PadRight(33,'\0'));
+            S.WriteArray<byte>(134,bytes,0,66);
+        }
         public void Travel(float factor) {
             P.Write(184,-5.2f*factor);P.Write(188,14.5f*factor);
             P.Write(192,21.25f*factor);P.Write(196,38.4f*factor);
@@ -138,6 +142,91 @@ internal static class HudFeedTest {
             }
         }
     }
+    static void InputsAndTelemetry(){
+        var id=Guid.NewGuid();
+        using(var m=new Pages(id))
+        using(var f=new Feed(Prefix(id))){
+            m.Track("silverstone");
+            m.P.Write(20,7900);m.P.Write(24,-.62f);m.P.Write(28,137.5f);m.P.Write(32,38f);
+            m.P.Write(84,43f);m.P.Write(104,101f);
+            m.P.Write(344,11f);
+            for(int i=0;i<4;i++){
+                m.P.Write(88+i*4,25.25f+.5f*i);
+                m.P.Write(348+i*4,432.5f-31*i);
+                m.G.Write(1540+i*4,23.75f); // MFD pressures must not leak into live values.
+            }
+            m.G.Write(8,2);m.G.Write(132,4);m.G.Write(248,.375f);m.G.Write(1320,1);
+            m.G.Write(1404,22604);m.G.Write(1408,1);m.G.Write(1412,10.75f);
+            m.G.Write(1264,7);m.G.Write(1268,4);m.G.Write(1272,9);m.G.Write(1276,1);m.G.Write(1280,3);
+            m.P.Write(200,1f);m.P.Write(204,0f);m.P.Write(208,.55f);
+            m.P.Write(248,1);m.P.Write(252,0f);m.P.Write(256,1f);
+            var waiting=Expect(f,0,Mode.Waiting);
+            Check(float.IsNaN(waiting.Steer)&&float.IsNaN(waiting.RawSteer)&&float.IsNaN(waiting.SpeedKmh),"no input on standby");
+            Check(waiting.AbsActive==null&&waiting.TcActive==null&&waiting.TcLevel<0&&waiting.AbsLevel<0,"no aids on standby");
+            var s=m.Read(f,.01,Mode.Live);
+            Near(s.RawSteer,-.62f,"left raw");Near(s.Steer,-.62f,"left normalized");
+            Near(s.SpeedKmh,137.5f,"speed");Near(s.Progress,.375f,"track location");
+            Check(s.Lap==4&&s.ValidLap==true&&s.SessionKey.Contains("silverstone")&&s.SessionKey.Contains("ferrari_296_gt3"),"session metadata");
+            Check(s.TcLevel==4&&s.AbsLevel==3&&s.AbsActive==false&&s.TcActive==false,"selectors do not trigger interventions");
+            for(int i=0;i<4;i++){
+                Near(s.Pressure[i],25.25f+.5f*i,"live psi "+i);
+                Near(s.BrakeTemp[i],432.5f-31*i,"brake disc "+i);
+            }
+            m.P.Write(24,0f);m.G.Write(1268,6);m.G.Write(1280,11);
+            s=m.Read(f,.02,Mode.Live);
+            Near(s.Steer,0,"centre");
+            Check(s.TcLevel==6&&s.AbsLevel==11&&s.AbsActive==false&&s.TcActive==false,"selector change can never be an event");
+            m.P.Write(24,1f);m.P.Write(204,.75f);
+            s=m.Read(f,.03,Mode.Live);
+            Near(s.Steer,1,"right");Check(s.TcActive==true&&s.AbsActive==false,"TC in action");
+            m.P.Write(204,0f);m.P.Write(252,1f);m.P.Write(24,-1f);
+            s=m.Read(f,.04,Mode.Live);
+            Near(s.Steer,-1,"opposite lock");Check(s.TcActive==false&&s.AbsActive==true,"ABS in action");
+            f.InvertSteer=true;m.P.Write(24,-.47f);
+            s=m.Read(f,.05,Mode.Live);Near(s.Steer,.47f,"reverse steering");Near(s.RawSteer,-.47f,"raw unaffected by direction");
+            Near(s.Pedal[2],.83f,"steering calibration leaves clutch unchanged");
+            m.P.Write(24,2.25f);s=m.Read(f,.06,Mode.Live);
+            Near(s.RawSteer,2.25f,"peak before calibration");Near(s.Steer,-1f,"saturated display");
+            f.SteerRange=4.5f;s=m.Read(f,.07,Mode.Live);Near(s.Steer,-.5f,"half calibrated lock");
+            f.InvertSteer=false;f.SteerRange=1;
+
+            // Invalid optional channels blank locally. Good channels must survive.
+            m.P.Write(24,float.NaN);m.P.Write(28,float.PositiveInfinity);
+            m.P.Write(88,float.NaN);m.P.Write(92,-10f);m.P.Write(96,270f);
+            m.P.Write(348,3000f);m.P.Write(352,float.NegativeInfinity);m.P.Write(356,-400f);
+            m.P.Write(204,float.NaN);m.P.Write(252,4f);m.G.Write(1280,-3);m.G.Write(1268,5000);
+            m.G.Write(132,-100);m.G.Write(248,1.1f);m.G.Write(1408,7);
+            s=m.Read(f,.08,Mode.Live);
+            Check(float.IsNaN(s.SpeedKmh)&&float.IsNaN(s.Steer)&&float.IsNaN(s.RawSteer),"invalid inputs");
+            Check(s.TcLevel==-1&&s.AbsLevel==-1&&s.TcActive==null&&s.AbsActive==null,"invalid electronics");
+            Check(s.Lap==-1&&s.ValidLap==null&&float.IsNaN(s.Progress),"invalid track data");
+            for(int i=0;i<3;i++)Check(float.IsNaN(s.BrakeTemp[i])&&float.IsNaN(s.Pressure[i]),"wheel fault "+i);
+            Near(s.BrakeTemp[3],339.5f,"other brakes preserved");Near(s.Pressure[3],26.75f,"other tyres preserved");
+            Near(s.Pedal[0],.72f,"pedals preserved");CheckWheels(s);
+            m.P.Write(24,1300f);m.P.Write(28,-2f);m.G.Write(1408,0);m.G.Write(132,0);m.G.Write(248,0f);
+            s=m.Read(f,.09,Mode.Live);
+            Check(s.Lap==0&&s.Progress==0&&s.ValidLap==false&&float.IsNaN(s.RawSteer)&&float.IsNaN(s.SpeedKmh),"outlier and outlap");
+            m.P.Write(24,0f);m.P.Write(28,0f);m.P.Write(204,0f);m.P.Write(252,0f);
+            m.G.Write(1280,0);m.G.Write(1268,0);m.G.Write(1408,1);
+            s=m.Read(f,.10,Mode.Live);
+            Check(s.ValidLap==true&&s.TcLevel==0&&s.AbsLevel==0&&s.SpeedKmh==0,"zero speed and zero selectors are valid");
+            var history=new History();history.Push(s);
+            string key=s.SessionKey;
+            m.G.Write(8,0);s=m.Read(f,.11,Mode.Live);history.Push(s);
+            Check(s.SessionKey!=key&&history.Items.Count==1,"session switch clears history");
+            key=s.SessionKey;m.G.Write(1320,2);s=m.Read(f,.12,Mode.Live);
+            Check(s.SessionKey!=key,"session index distinguishes heats");
+            key=s.SessionKey;m.Track("spa");s=m.Read(f,.13,Mode.Live);
+            Check(s.SessionKey!=key&&s.SessionKey.Contains("spa"),"track change");
+            m.Model("ferrari_488_gt3");s=m.Read(f,.14,Mode.Live);history.Push(s);
+            key=s.SessionKey;m.Model("ferrari_488_gt3_evo");s=m.Read(f,.15,Mode.Live);history.Push(s);
+            Check(s.SessionKey!=key&&history.Items.Count==1,"different cars with identical display labels");
+            m.Track("");s=m.Read(f,.16,Mode.Live);
+            Check(s.SessionKey=="","no lap comparison until track is known");
+            m.G.Write(4,3);s=m.Read(f,.17,Mode.Paused);history.Push(s);
+            Check(history.Items.Count==0&&float.IsNaN(s.Steer)&&!s.AbsActive.HasValue&&float.IsNaN(s.Pressure[3]),"pause blanks telemetry");
+        }
+    }
     static void AutoUnits(int scale) {
         var id=Guid.NewGuid();
         using(var m=new Pages(id))
@@ -169,6 +258,14 @@ internal static class HudFeedTest {
     }
     static void HistoryAndDemo() {
         var h=new History();
+        bool left=false,right=false,abs=false,tc=false;
+        for(int step=35;step<=535;step++){
+            var d=Sample.Simulate(step*.01);
+            left|=d.Steer<-.2f;right|=d.Steer>.2f;
+            abs|=d.AbsActive==true&&d.Pedal[1]>.5f;
+            tc|=d.TcActive==true&&d.Pedal[0]>.2f;
+        }
+        Check(left&&right&&abs&&tc,"demo snapshot includes both steering directions and both interventions");
         for(int k=0;k<2000;k++) {
             var s=Sample.Simulate(k*.01);
             Check(s.Status==Mode.Demo&&s.Active,"demo status");
@@ -242,6 +339,7 @@ internal static class HudFeedTest {
                 Child(Guid.ParseExact(args[1],"N"),args[2]);return 0;
             }
             Reading();Console.WriteLine("PASS raw offsets, wheel order, inversion, invalid data, status and timeout");
+            InputsAndTelemetry();Console.WriteLine("PASS steering calibration, intervention signals vs selectors, pressures, brake temperatures and lap identity");
             AutoUnits(1000);AutoUnits(1);Console.WriteLine("PASS scale detection, lock and reset");
             HistoryAndDemo();Console.WriteLine("PASS history, demo isolation");
             Denied();Console.WriteLine("PASS read access denied");

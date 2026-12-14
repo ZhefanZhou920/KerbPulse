@@ -1,26 +1,26 @@
 # KerbPulse 开发路线图
 
-**全部待开发** · 2026 年 12 月 14 日 · Xbox Elite Series 2 · Ferrari 296 GT3
+**KerbPulse 1.1.0** · 2026 年 12 月 14 日 · Xbox Elite Series 2 · Ferrari 296 GT3
 
 目标是让你在车上看清自己的操作，跑完后知道下一圈最值得练哪个弯。下列任务按实现顺序排列，验收条件见对应的 GitHub Issue。
 
-| 下一步 | 对应任务 |
+| 进度 | 对应任务 |
 | --- | --- |
-| 看清入弯转向与松刹的配合 | [#1 方向盘与五秒转向曲线](https://github.com/ZhefanZhou920/KerbPulse/issues/1) |
-| 判断电子辅助何时介入 | [#2 ABS、TC、胎压与刹车温度](https://github.com/ZhefanZhou920/KerbPulse/issues/2) |
+| 1.1.0 已实现，待游戏内验证转向 | [#1 方向盘与五秒转向曲线](https://github.com/ZhefanZhou920/KerbPulse/issues/1) |
+| 1.1.0 已实现，待游戏内复核 | [#2 ABS、TC、胎压与刹车温度](https://github.com/ZhefanZhou920/KerbPulse/issues/2) |
 | 用赛道位置标记驾驶动作 | [#3 轨迹地图和 N24 局部放大](https://github.com/ZhefanZhou920/KerbPulse/issues/3) |
 | 找出反复损失时间的弯道 | [#4 个人最快圈教练](https://github.com/ZhefanZhou920/KerbPulse/issues/4) |
 | 练习稳定换向和线性松刹 | [#5 Xbox Elite 2 专项练习](https://github.com/ZhefanZhou920/KerbPulse/issues/5) |
 
 ## 1. 方向盘与转向曲线
 
-在踏板图旁加一个随转向旋转的方向盘，标出回正位置。下方用独立曲线显示最近 5 秒的左右输入，和油门、刹车共用时间轴，方便看清开始转向时还剩多少刹车，回正时给了多少油。
+1.1.0 增加了随转向输入旋转的方向盘和固定回正刻度。下方曲线显示最近 5 秒的左右输入，与油门、刹车共用时间轴。停车后可校准左右方向和满舵幅度。
 
 先在 Silverstone 实测左打、回正、右打，核对 ACC 的 `steerAngle` 方向和范围。首版用左右百分比表示游戏内转向输入。方向盘旋转仅作示意，实际转角需另行标定。若要比较原始摇杆与游戏内响应，可选接入 Windows XInput。
 
 ## 2. 最值得增加的遥测
 
-下表左列来自 [ACC 共享内存字段文档](https://github.com/rrennoir/PyAccSharedMemory/blob/main/ACCSharedMemoryDocumentationV1.8.12.pdf)，右列需要 HUD 计算或汇总。各通道上线前都要在游戏里核验。
+1.1.0 已区分电子辅助设定和介入信号，并增加实时胎压、刹车盘温度，以及按同一路段对比两圈的介入时长和末端车速。下表保留后续扩展方向，信号定义见 [ACC 共享内存字段文档](https://github.com/rrennoir/PyAccSharedMemory/blob/main/ACCSharedMemoryDocumentationV1.8.12.pdf)。
 
 | 可读取的信号 | 建议显示或计算的结果 |
 | --- | --- |

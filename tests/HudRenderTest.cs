@@ -5,13 +5,22 @@ using System.IO;
 
 namespace KerbPulse {
 internal static class HudRenderTest {
+    static Color Pixel(Bitmap b,float scale,float x,float y){
+        return b.GetPixel((int)(scale*x),(int)(scale*y));
+    }
+    static void CheckLights(Bitmap b,float scale,Sample f){
+        var tc=Pixel(b,scale,273,104);
+        var abs=Pixel(b,scale,273,139);
+        if((tc.G>170)!=(f.TcActive==true)||(abs.R>170)!=(f.AbsActive==true))
+            throw new Exception("Lit indicators must follow actual interventions");
+    }
     public static void Run() {
         string output=AppDomain.CurrentDomain.BaseDirectory;
         string[] names={"preview","waiting","compact","pedals","wheels","editing"};
         using(var art=new PaintHUD()){
             for(int i=0;i<names.Length;i++){
                 var hist=new History();
-                double time=i==2?5.6:10.35;
+                double time=i==2?2.34:i==5?3.6:5.35;
                 if(i!=1)for(int t=0;t<=250;t++)hist.Push(Sample.Simulate(time-5+t*.02));
                 float scale=i==0?2:i==1?1.25f:i==2?1f:1.5f;
                 int panel=i==3?PaintHUD.Pedals:i==4?PaintHUD.Chassis:PaintHUD.Full;
@@ -22,6 +31,16 @@ internal static class HudRenderTest {
                     using(var g=Graphics.FromImage(b))art.Render(g,hist,scale,locked,panel,235);
                     if(b.GetPixel(width/2,height/2).A<200||b.GetPixel(0,0).A!=0)
                         throw new Exception("Unexpected HUD alpha in "+names[i]);
+                    if(panel!=PaintHUD.Chassis)CheckLights(b,scale,hist.Last);
+                    if(i==0){
+                        // At t=5.35 the horizontal axis ranges from .35 through 5.35.
+                        float xAbs=17+234*(1.55f-.35f)/5,xTc=17+234*(5.05f-.35f)/5;
+                        if(Pixel(b,scale,xAbs,162).R<200||Pixel(b,scale,xTc,98).G<180)
+                            throw new Exception("Intervention bars must follow the pedal time axis");
+                        if(Pixel(b,scale,17+234*(3.25f-.35f)/5,209).R<170||
+                           Pixel(b,scale,17+234*(4.95f-.35f)/5,186).R<170)
+                            throw new Exception("Steering left/right alignment");
+                    }
                     b.Save(Path.Combine(output,names[i]+".png"),ImageFormat.Png);
                 }
             }

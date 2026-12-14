@@ -61,6 +61,18 @@ internal sealed partial class Window {
         manualEdit=false;CheckAutoLock(new Sample(3,Mode.Live));
         TestButton(true);gameFront=false;
         Console.WriteLine("PASS locked launch with old INI, click unlock, manual override, auto lock");
+        ObserveSteering(new Sample(1,Mode.Live){RawSteer=1f,SpeedKmh=180,SessionKey="one"});
+        if(positivePeak!=0)throw new Exception("Moving car must not set steering calibration");
+        ObserveSteering(new Sample(2,Mode.Pit){RawSteer=.92f,SpeedKmh=0,SessionKey="one"});
+        ObserveSteering(new Sample(3,Mode.Pit){RawSteer=-.9f,SpeedKmh=0,SessionKey="one"});
+        var steer=new ToolStripMenuItem();SteeringMenu(steer.DropDownItems);
+        var sub=((ToolStripMenuItem)steer.DropDownItems[0]).DropDownItems;
+        sub[5].PerformClick();sub[0].PerformClick();
+        if(!feed.InvertSteer||prefs.SteeringScale!=920||Math.Abs(feed.SteerRange-.92f)>.0001f)
+            throw new Exception("Steering menu");
+        sub[7].PerformClick();steer.Dispose();
+        if(negativePeak!=0||positivePeak!=0||feed.SteerRange!=1||feed.InvertSteer)throw new Exception("Reset");
+        Console.WriteLine("PASS low speed steering calibration, menu inversion and reset");
         CheckHit(true);
         for(int k=0;k<2;k++){
             menu.Show(new Point(Right,Top));Application.DoEvents();
@@ -79,6 +91,9 @@ internal sealed partial class Window {
             foreach(int n in new[]{65,100,180}){
                 prefs.Zoom=n;LayoutHud(false);CheckHit(false);
                 if(!Target().WorkingArea.Contains(Bounds))throw new Exception("Bounds");
+                ToggleCompare();TestButton(true);TestButton(false);
+                if(history.Assists.Enabled)throw new Exception("Comparison toggle");
+                ToggleCompare();
                 TestButton(true);TestButton(false);
             }
         }
