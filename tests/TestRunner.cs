@@ -11,6 +11,8 @@ internal static class TestRunner {
         string old=Path.Combine(dir,"Apex-HUD.ini"),current=Path.Combine(dir,"KerbPulse.ini");
         try {
             var defaults=Prefs.Read(dir);
+            var car=Gt3Catalog.Find("ferrari_296_gt3");
+            if(defaults.Steering.Curve!=8||defaults.Steering.Total(car)!=800)throw new Exception("Steering defaults");
             if(defaults.RawClutch||defaults.Locked||!defaults.AutoLock||!defaults.Compare||defaults.InvertSteer||defaults.SteeringScale!=1000)throw new Exception("Default settings");
             string fixture="locked=1\nx=350\ny=380\nzoom=100\npanel=0\ninvert=0\nautolock=1\n";
             File.WriteAllText(old,fixture);
@@ -20,9 +22,15 @@ internal static class TestRunner {
             var copy=Prefs.Read(dir);
             copy.Zoom=130;copy.Locked=false;copy.RawClutch=true;
             copy.InvertSteer=true;copy.SteeringScale=850;copy.Compare=false;
+            copy.Steering.Curve=16;copy.Steering.SetLock(car,760);
             if(!copy.Save()||!File.Exists(current)||File.ReadAllText(old)!=fixture)
                 throw new Exception("Writing the new settings must leave the old file intact");
             var readBack=Prefs.Read(dir);
+            if(readBack.Steering.Curve!=16||readBack.Steering.Total(car)!=760)throw new Exception("Steering settings");
+            File.WriteAllText(current,"steerCurve=-1\nlock.ferrari_296_gt3=4\nlock.fake=650\n");
+            var invalid=Prefs.Read(dir);
+            if(invalid.Steering.Curve!=8||invalid.Steering.Total(car)!=800||invalid.Steering.Total(Gt3Catalog.Find("fake"))!=0)
+                throw new Exception("Ignore malformed steering settings");
             if(readBack.Zoom!=130||readBack.Locked||!readBack.RawClutch||readBack.Compare||readBack.SteeringScale!=850||!readBack.InvertSteer)
                 throw new Exception("KerbPulse.ini must take precedence");
             Console.WriteLine("PASS clean defaults, legacy settings, save, reload and precedence");
@@ -40,6 +48,8 @@ internal static class TestRunner {
         try {
             if(HudFeedTest.Run(new string[0])!=0)return 1;
             AssistWindowTest.Run();
+            Gt3CatalogTest.Run();
+            SteeringMapTest.Run();
             var settings=TestMigration();
             HudRenderTest.Run();
             if(args.Length==1)return HudUiTest.Run(settings);

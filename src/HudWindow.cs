@@ -14,8 +14,8 @@ using System.Reflection;
 
 [assembly: AssemblyTitle("KerbPulse · ACC HUD")]
 [assembly: AssemblyProduct("KerbPulse")]
-[assembly: AssemblyDescription("Read-only ACC pedal, tyre and suspension display")]
-[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyDescription("Read-only ACC steering, pedal, tyre and suspension display")]
+[assembly: AssemblyVersion("1.2.0.0")]
 namespace KerbPulse {
 internal static class Native {
     public const int Layer=0x80000, Tool=0x80, Through=0x20, NoActivate=0x08000000;
@@ -92,6 +92,7 @@ internal sealed class Prefs {
     public bool Locked,RawClutch,OnlyGame;
     public bool AutoLock=true,Compare=true,InvertSteer;
     public int SteeringScale=1000; // Raw full-lock magnitude, in thousandths.
+    public readonly SteeringMap Steering=new SteeringMap();
     readonly string pathName;
     Prefs(string directory){pathName=Path.Combine(directory,"KerbPulse.ini");}
     public static int Clip(int v,int lo,int hi){return Math.Max(lo,Math.Min(hi,v));}
@@ -109,6 +110,10 @@ internal sealed class Prefs {
                 string[] kv=s.Split('=');if(kv.Length!=2)continue;
                 if(kv[0]=="monitor"){a.Monitor=kv[1];continue;}
                 int v;if(!int.TryParse(kv[1],out v))continue;
+                if(kv[0].StartsWith("lock.",StringComparison.Ordinal)){
+                    a.Steering.SetLock(Gt3Catalog.Find(kv[0].Substring(5)),v);
+                    continue;
+                }
                 switch(kv[0]){
                     case "x":a.X=Clip(v,0,1000);break;case "y":a.Y=Clip(v,0,1000);break;
                     case "zoom":a.Zoom=Clip(v,65,180);break;case "alpha":a.Alpha=Clip(v,70,255);break;
@@ -118,6 +123,7 @@ internal sealed class Prefs {
                     case "rawClutch":a.RawClutch=v==1;break;
                     case "steerFlip":a.InvertSteer=v==1;break;
                     case "steerScale":a.SteeringScale=v>=100&&v<=12000?v:1000;break;
+                    case "steerCurve":a.Steering.Curve=v;break;
                     case "compare":a.Compare=v!=0;break;
                     case "focus":a.OnlyGame=v==1;break;case "autolock":a.AutoLock=v==1;break;
                     case "units":a.Units=v==1000||v==1?v:0;break;
@@ -128,9 +134,11 @@ internal sealed class Prefs {
     }
     public bool Save(){
         try{
-            File.WriteAllLines(pathName,new[]{"monitor="+Monitor,"x="+X,"y="+Y,"zoom="+Zoom,"alpha="+Alpha,"panel="+Panel,
+            var lines=new List<string>{"monitor="+Monitor,"x="+X,"y="+Y,"zoom="+Zoom,"alpha="+Alpha,"panel="+Panel,
                 "locked="+(Locked?1:0),"rawClutch="+(RawClutch?1:0),"focus="+(OnlyGame?1:0),"autolock="+(AutoLock?1:0),"units="+Units,
-                "steerFlip="+(InvertSteer?1:0),"steerScale="+SteeringScale,"compare="+(Compare?1:0)});
+                "steerFlip="+(InvertSteer?1:0),"steerScale="+SteeringScale,"compare="+(Compare?1:0),"steerCurve="+Steering.Curve};
+            foreach(var pair in Steering.Overrides)lines.Add("lock."+pair.Key+"="+pair.Value);
+            File.WriteAllLines(pathName,lines);
             return true;
         }catch(IOException){return false;}catch(UnauthorizedAccessException){return false;}
     }
@@ -186,6 +194,7 @@ internal sealed partial class Window : Form {
         bring=signal;testing=test;
         unlock=new UnlockButton(RestoreEdit);
         prefs=settings;feed=new Feed(prefix);
+        painter.Steering=prefs.Steering;
         feed.RawClutch=prefs.RawClutch;feed.Units=prefs.Units;
         feed.InvertSteer=prefs.InvertSteer;feed.SteerRange=prefs.SteeringScale/1000f;
         history.Assists.Enabled=prefs.Compare;
@@ -346,6 +355,32 @@ internal sealed partial class Window : Form {
         Entry(items,"清空峰值",delegate{negativePeak=positivePeak=0;});
         Entry(items,"恢复默认方向与满舵值",delegate{SetSteering(false,1000);negativePeak=positivePeak=0;});
     }
+    void SteeringDisplayMenu(ToolStripItemCollection items){
+        SteeringMap map=prefs.Steering;
+        var curve=Entry(items,"转向曲线",null).DropDownItems;
+        foreach(int strength in new[]{0,8,16}){
+            int value=strength;
+            Entry(curve,value==0?"线性":value==8?"小角度增强（默认）":"小角度增强（强）",
+                delegate{map.Curve=value;Save();Redraw();},map.Curve==value);
+        }
+        // Capture the car shown when the menu opened, even if ACC changes session.
+        Gt3Car car=history.Last.Car;
+        int total=map.Total(car);
+        var root=Entry(items,"方向盘总转角 · "+(total==0?"待识别":total+"°"),null);
+        if(total==0){root.Enabled=false;return;}
+        var locks=root.DropDownItems;
+        Entry(locks,car.Name,null).Enabled=false;
+        Entry(locks,"按车型自动设置 · "+car.LockDegrees+"°",delegate{
+            map.SetLock(car,0);Save();Redraw();
+        },!map.IsManual(car));
+        locks.Add(new ToolStripSeparator());
+        Entry(locks,"自定义左右总行程（度）",null).Enabled=false;
+        var input=new NumericUpDown{Minimum=180,Maximum=1440,Increment=10,Value=total,Width=110};
+        locks.Add(new ToolStripControlHost(input));
+        Entry(locks,"仅应用到这款车",delegate{
+            map.SetLock(car,(int)input.Value);Save();Redraw();
+        },map.IsManual(car));
+    }
     void Demo(){
         sim=!sim;history.Clear();simStart=clock.Elapsed.TotalSeconds;hiddenByUser=false;
         if(sim)for(int i=150;i>0;i--)history.Push(Sample.Simulate(-i/30.0));
@@ -366,7 +401,7 @@ internal sealed partial class Window : Form {
         m.Add(new ToolStripSeparator());
         var modes=Entry(m,"显示内容",null);modes.ShortcutKeyDisplayString=Key(2);
         for(int i=0;i<3;i++){int k=i;Entry(modes.DropDownItems,new[]{"全部","踏板与转向","仅四轮数据"}[k],delegate{SetPanel(k);},prefs.Panel==k);}
-        Entry(m,"显示近 5 秒与上圈对比",ToggleCompare,prefs.Compare);
+        Entry(m,"显示当前与上圈同位置车速",ToggleCompare,prefs.Compare);
         var size=Entry(m,"缩放　"+prefs.Zoom+"%",null);
         foreach(int i in new[]{65,75,85,100,115,130,155,180}){int k=i;Entry(size.DropDownItems,k+"%",delegate{prefs.Zoom=k;LayoutHud(true);},prefs.Zoom==k);}
         var opacity=Entry(m,"背景不透明度",null);
@@ -380,6 +415,7 @@ internal sealed partial class Window : Form {
             Entry(conversions.DropDownItems,k==0?"自动判断":k==1?"原始为毫米":"原始为米",delegate{prefs.Units=feed.Units=k;history.Clear();Save();},prefs.Units==k);
         }
         Entry(m,"离合显示原始值（反向）",delegate{prefs.RawClutch=feed.RawClutch=!prefs.RawClutch;history.Clear();Save();},prefs.RawClutch);
+        SteeringDisplayMenu(m);
         SteeringMenu(m);
         Entry(m,"模拟演示（非实测）",Demo,sim).Enabled=sim||!history.Last.Active;
         Entry(m,"重新连接 ACC",delegate{sim=false;feed.Reset();history.Clear();TickHUD();});

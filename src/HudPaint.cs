@@ -8,6 +8,7 @@ using System.Globalization;
 
 namespace KerbPulse {
 internal sealed class PaintHUD : IDisposable {
+    public SteeringMap Steering=new SteeringMap();
     public const int Width=360;
     public const int Full=0,Pedals=1,Chassis=2;
     public static readonly Rectangle UnlockArea=new Rectangle(276,5,72,31);
@@ -17,7 +18,7 @@ internal sealed class PaintHUD : IDisposable {
         return Rectangle.Round(new RectangleF(scale*r.Left,scale*r.Top,scale*r.Width,scale*r.Height));
     }
     const int WheelHeight=215;
-    static int InputsEnd(bool compare){return compare?300:253;}
+    static int InputsEnd(bool compare){return compare?281:253;}
     public static int Height(int panel,bool locked,bool compare=true){
         return (panel==Chassis?42:InputsEnd(compare))+(panel==Pedals?0:WheelHeight)+(locked?0:29);
     }
@@ -78,13 +79,15 @@ internal sealed class PaintHUD : IDisposable {
         Mark(g,15,13,.94f);
         Text("KerbPulse",41,20,14.5f,text,true);
         Line(115,13,115,28,line);
-        Text(String.IsNullOrEmpty(f.Model)?"ACC":f.Model,122,20,11.5f,muted,true);
         Color signal=f.Status==Mode.Live?accents[0]:(f.Status==Mode.Denied||f.Status==Mode.Invalid)?accents[1]:amber;
         var button=locked?UnlockArea:LockArea;
-        float end=button.Left-12;
-        float dot=end-(f.Label.Length>=4?65:39);
-        if(f.Status==Mode.Waiting)dot=end-69;
-        Dot(dot,21,3.4f,signal);Text(f.Label,end,20.5f,13,signal,true,2,true);
+        float end=button.Left-9;
+        float statusSize=!locked&&f.Label.Length>=4?11.5f:13f;
+        float dot=end-g.MeasureString(f.Label,F(statusSize,true,true),PointF.Empty,sf).Width-9;
+        float modelSize=11.5f;
+        while(modelSize>9&&g.MeasureString(f.Model,F(modelSize,true,false),PointF.Empty,sf).Width>dot-130)modelSize-=.5f;
+        Text(f.Model,122,20,modelSize,muted,true);
+        Dot(dot,21,3.4f,signal);Text(f.Label,end,20.5f,statusSize,signal,true,2,true);
         Color buttonText=locked?accents[0]:text;
         using(var box=Round(button.X,button.Y,button.Width,button.Height,7))
         using(var fill=new SolidBrush(locked?C(0x153C37):C(0x303844)))g.FillPath(fill,box);
@@ -110,7 +113,7 @@ internal sealed class PaintHUD : IDisposable {
         bool started=false;
         using(var path=new GraphicsPath()){
             foreach(Sample f in h.Items){
-                float value=steering?(f.Steer+1f)*.5f:wheel?(f.Travel[idx-3]+20)/120:f.Pedal[idx];
+                float value=steering?(Steering.Plot(f.Steer)+1f)*.5f:wheel?(f.Travel[idx-3]+20)/120:f.Pedal[idx];
                 if(float.IsNaN(value)){started=false;continue;}
                 float xx=TimeX(h,f.Time,x,w),yy=y+height*(1-Math.Max(0,Math.Min(1,value)));
                 if(started)path.AddLine(lastX,lastY,xx,yy);
@@ -158,31 +161,17 @@ internal sealed class PaintHUD : IDisposable {
         Text(name,286,y-.5f,13,fg,true);
         Text(level>=0?level.ToString():"—",338,y-.5f,14,fg,true,2);
     }
-    static string Duration(double seconds){
-        return double.IsNaN(seconds)?"—":seconds.ToString("0.00",CultureInfo.InvariantCulture)+" s";
-    }
     static string Speed(float kmh){return float.IsNaN(kmh)?"—":Math.Round(kmh).ToString("0");}
-    void StatsRow(int y,string label,double abs,double tc,float kmh,bool prior){
-        Color main=prior?muted:text;
-        Text(label,15,y,12,main,true,0,true);
-        Text("ABS",66,y,11,prior?dim:accents[1],true);
-        Text(Duration(abs),143,y,13,main,true,2);
-        Text("TC",160,y,11,prior?dim:accents[0],true);
-        Text(Duration(tc),225,y,13,main,true,2);
-        Text(Speed(kmh),307,y,14,main,true,2);
-        Text("km/h",345,y,11,muted,false,2);
-    }
     void Comparison(History h){
         var a=h.Assists;var f=h.Last;
         Line(15,248,345,248,line);
-        StatsRow(262,"近 5 秒",a.AbsSeconds,a.TcSeconds,f.Active?f.SpeedKmh:float.NaN,false);
-        if(a.Matched)StatsRow(283,"上圈",a.PrevAbsSeconds,a.PrevTcSeconds,a.PrevSpeedKmh,true);
-        else{
-            Text("上圈",15,283,12,muted,true,0,true);
-            string info=!f.Active?"等待驾驶数据":f.Status==Mode.Demo?"实测时按赛道位置对齐":f.Status!=Mode.Live?"仅对比自行驾驶的有效路段":
-                f.ValidLap==false?"本圈无效":!f.ValidLap.HasValue||float.IsNaN(f.Progress)?"暂无有效定位":"等待上圈同一路段数据";
-            Text(info,66,283,11.5f,muted,false,0,true);
-        }
+        Text("当前车速",15,264,12,text,true,0,true);
+        Text(Speed(f.Active?f.SpeedKmh:float.NaN),122,264,16,text,true,2);
+        Text("km/h",160,264,11,muted,false,2);
+        Line(178,256,178,272,line);
+        Text("上圈同位置",195,264,12,muted,true,0,true);
+        Text(Speed(a.Matched?a.PrevSpeedKmh:float.NaN),307,264,16,muted,true,2);
+        Text("km/h",345,264,11,muted,false,2);
     }
     void InputPanel(History hist){
         Sample f=hist.Last;
@@ -200,6 +189,12 @@ internal sealed class PaintHUD : IDisposable {
             Line(Left,101+28.5f*i,Right,101+28.5f*i,line,.8f);
             Line(Left,175+23.5f*i,Right,175+23.5f*i,i==1?dim:line,i==1?1:.8f);
         }
+        float half=23.5f*Steering.Plot(.5f);
+        using(var guide=new Pen(Color.FromArgb(70,gold),.7f)){
+            guide.DashPattern=new float[]{4,5};
+            g.DrawLine(guide,Left,198.5f-half,Right,198.5f-half);
+            g.DrawLine(guide,Left,198.5f+half,Right,198.5f+half);
+        }
         if(f.Active){
             Events(hist,true,accents[0]);Events(hist,false,accents[1]);
             for(int k=2;k>=0;k--)Trace(hist,k,Left,101,Span,57,accents[k]);
@@ -210,12 +205,21 @@ internal sealed class PaintHUD : IDisposable {
         }
         AssistLight("TC",f.TcLevel,f.TcActive,111,accents[0]);
         AssistLight("ABS",f.AbsLevel,f.AbsActive,146,accents[1]);
-        HudSteering.Draw(g,307,195,68,f.Active?f.Steer:float.NaN);
-        int angle=float.IsNaN(f.Steer)?0:(int)Math.Round(f.Steer*100);
-        string dir=!f.Active||float.IsNaN(f.Steer)?"—":angle==0?"回正":(angle<0?"左 ":"右 ")+Math.Abs(angle)+"%";
-        Text(dir,307,236,13,gold,true,1,true);
+        float degrees=Steering.Degrees(f);
+        HudSteering.Draw(g,307,195,68,degrees);
+        bool hasInput=f.Active&&!float.IsNaN(f.Steer)&&!float.IsInfinity(f.Steer);
+        string side=f.Steer<0?"左 ":"右 ";
+        string percent=hasInput?(Math.Abs(f.Steer)*100).ToString("0.#")+"%":"—";
+        string angle="—";
+        if(hasInput){
+            if(float.IsNaN(degrees))angle=percent=="0%"?"回正":side+percent;
+            else angle=Math.Abs(degrees)<.5?"0°":side+Math.Round(Math.Abs(degrees),MidpointRounding.AwayFromZero).ToString("0")+"°";
+        }
+        Text(angle,307,236,13,gold,true,1,true);
         Text("−5 s",15,236,11.5f,muted);
-        Text("转向   ↑ 右   ↓ 左",134,236,11.5f,gold,true,1,true);
+        Text("转向",70,236,11.5f,gold,true,0,true);
+        Text(percent,117,236,12,gold,true,1);
+        Text("↑ 右   ↓ 左",150,236,11.5f,gold,true,0,true);
         Text("现在",253,236,11.5f,muted,false,2,true);
         if(hist.Assists.Enabled)Comparison(hist);
     }

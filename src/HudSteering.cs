@@ -12,9 +12,9 @@ internal static class HudSteering {
     static readonly Bitmap SmallWheel=Small(Wheel);
     static readonly Bitmap SmallInactive=Small(Inactive);
 
-    public static void Draw(Graphics g,float cx,float cy,float diameter,float steer){
+    public static void Draw(Graphics g,float cx,float cy,float diameter,float degrees){
         if(!(diameter>0)||float.IsInfinity(diameter))return;
-        bool live=!float.IsNaN(steer)&&!float.IsInfinity(steer);
+        bool live=!float.IsNaN(degrees)&&!float.IsInfinity(degrees);
         var state=g.Save();
         try {
             g.TranslateTransform(cx,cy);
@@ -40,7 +40,7 @@ internal static class HudSteering {
             }
             bool small=scaleSquared<=1.21f;
             var wheel=small?(live?SmallWheel:SmallInactive):(live?Wheel:Inactive);
-            if(live)g.RotateTransform(135f*Math.Max(-1,Math.Min(1,steer)));
+            if(live)g.RotateTransform(degrees);
             g.InterpolationMode=small&&scaleSquared>=.36f?InterpolationMode.Bilinear:InterpolationMode.HighQualityBicubic;
             g.PixelOffsetMode=PixelOffsetMode.Half;
             g.DrawImage(wheel,new Rectangle(-50,-50,100,100));

@@ -51,6 +51,35 @@ internal sealed partial class Window {
         var message=Message.Create(Handle,0x312,new IntPtr(71+index),IntPtr.Zero);
         WndProc(ref message);
     }
+    void TestSteeringMenu(){
+        var car=history.Last.Car;
+        int before=history.Items.Count;
+        var input=history.Last.Steer;
+        menu.Show(new Point(Right,Top));Application.DoEvents();
+        ToolStripMenuItem curve=null,rotation=null;
+        foreach(ToolStripItem item in menu.Items){
+            if(item.Text=="转向曲线")curve=(ToolStripMenuItem)item;
+            if(item.Text.StartsWith("方向盘总转角"))rotation=(ToolStripMenuItem)item;
+        }
+        if(curve==null||rotation==null||!rotation.Enabled||!rotation.Text.Contains("800°"))
+            throw new Exception("Missing 296 steering menu");
+        rotation.ShowDropDown();Application.DoEvents();
+        var items=rotation.DropDownItems;
+        var custom=(NumericUpDown)((ToolStripControlHost)items[4]).Control;
+        if(!custom.Visible||custom.Value!=800||!items[0].Text.Contains("296"))throw new Exception("Numeric selector");
+        custom.Value=730;items[5].PerformClick();
+        if(painter.Steering.Total(car)!=730||!prefs.Steering.IsManual(car))throw new Exception("Manual lock");
+        items[1].PerformClick();
+        if(painter.Steering.Total(car)!=800||prefs.Steering.IsManual(car))throw new Exception("Automatic lock");
+        for(int i=0;i<3;i++){
+            curve.DropDownItems[i].PerformClick();
+            if(painter.Steering.Curve!=8*i||history.Items.Count!=before||history.Last.Steer!=input)
+                throw new Exception("Changing trace scale must preserve input and history");
+        }
+        curve.DropDownItems[1].PerformClick();
+        menu.Close();Application.DoEvents();
+        Console.WriteLine("PASS steering menu, lock editor, auto restore and non-destructive curve adjustment");
+    }
     internal void Exercise(){
         if(!Visible||Native.GetWindowLong(Handle,-20)==0)throw new Exception("Not visible");
         if(!prefs.Locked||prefs.RawClutch||feed.RawClutch)throw new Exception("Old INI migration");
@@ -83,6 +112,7 @@ internal sealed partial class Window {
         for(int i=0;i<32;i++)TickHUD();
         if(history.Last.Status!=Mode.Demo||history.Items.Count<30)throw new Exception("Demo");
         TestKey(1);
+        TestSteeringMenu();
         if((Native.GetWindowLong(Handle,-20)&Native.Through)==0)throw new Exception("No click through");
         CheckHit(false);
         for(int i=1;i<=3;i++){

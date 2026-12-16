@@ -1,12 +1,12 @@
 # KerbPulse 开发路线图
 
-**KerbPulse 1.1.0** · 2026 年 12 月 14 日 · Xbox Elite Series 2 · Ferrari 296 GT3
+**KerbPulse 1.2.0** · 2026 年 12 月 16 日 · Xbox Elite Series 2 · Ferrari 296 GT3
 
 目标是让你在车上看清自己的操作，跑完后知道下一圈最值得练哪个弯。下列任务按实现顺序排列，验收条件见对应的 GitHub Issue。
 
 | 进度 | 对应任务 |
 | --- | --- |
-| 1.1.0 已实现，待游戏内验证转向 | [#1 方向盘与五秒转向曲线](https://github.com/ZhefanZhou920/KerbPulse/issues/1) |
+| 1.2.0 已支持 31 款 GT3，待驾驶舱画面对照 | [#1 方向盘与五秒转向曲线](https://github.com/ZhefanZhou920/KerbPulse/issues/1) |
 | 1.1.0 已实现，待游戏内复核 | [#2 ABS、TC、胎压与刹车温度](https://github.com/ZhefanZhou920/KerbPulse/issues/2) |
 | 用赛道位置标记驾驶动作 | [#3 轨迹地图和 N24 局部放大](https://github.com/ZhefanZhou920/KerbPulse/issues/3) |
 | 找出反复损失时间的弯道 | [#4 个人最快圈教练](https://github.com/ZhefanZhou920/KerbPulse/issues/4) |
@@ -16,11 +16,13 @@
 
 1.1.0 增加了随转向输入旋转的方向盘和固定回正刻度。下方曲线显示最近 5 秒的左右输入，与油门、刹车共用时间轴。停车后可校准左右方向和满舵幅度。
 
-先在 Silverstone 实测左打、回正、右打，核对 ACC 的 `steerAngle` 方向和范围。首版用左右百分比表示游戏内转向输入。方向盘旋转仅作示意，实际转角需另行标定。若要比较原始摇杆与游戏内响应，可选接入 Windows XInput。
+1.2.0 按车型估算驾驶舱方向盘角度，支持 31 款 GT3，允许单独设置每款车的总行程。五秒转向曲线默认非线性放大小角度，可切换线性或更强的增强。百分比和度数保留原比例。
+
+接下来在 Silverstone 对照驾驶舱实测左打、回正、右打，并换一辆总行程不同的 GT3 复核自动切换。需要核对 ACC 的 `steerAngle` 方向、满舵值及手柄在不同车速下的响应。若要比较原始摇杆与游戏内响应，可选接入 Windows XInput。
 
 ## 2. 最值得增加的遥测
 
-1.1.0 已区分电子辅助设定和介入信号，并增加实时胎压、刹车盘温度，以及按同一路段对比两圈的介入时长和末端车速。下表保留后续扩展方向，信号定义见 [ACC 共享内存字段文档](https://github.com/rrennoir/PyAccSharedMemory/blob/main/ACCSharedMemoryDocumentationV1.8.12.pdf)。
+1.2.0 保留电子辅助档位、实时介入灯和踏板曲线上的介入标记，取消累计介入时长。对比区只显示当前车速和上圈同一位置的车速。四轮区域继续显示胎压、刹车盘温度、胎芯温度及悬挂行程。下表保留后续扩展方向，信号定义见 [ACC 共享内存字段文档](https://github.com/rrennoir/PyAccSharedMemory/blob/main/ACCSharedMemoryDocumentationV1.8.12.pdf)。
 
 | 可读取的信号 | 建议显示或计算的结果 |
 | --- | --- |

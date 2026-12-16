@@ -17,7 +17,9 @@ internal sealed class Sample {
     static float[] UnknownWheels(){return new[]{float.NaN,float.NaN,float.NaN,float.NaN};}
     public double Time;
     public Mode Status;
-    public string Model="";
+    public Gt3Car Car;
+    public string Model {get{return Car==null?"ACC":Car.Label;}}
+    static readonly Gt3Car DemoCar=Gt3Catalog.Find("ferrari_296_gt3");
     public bool Active {get{return Status==Mode.Live||Status==Mode.Pit||Status==Mode.Auto||Status==Mode.Demo;}}
     public string Label {get{
         switch(Status){
@@ -40,7 +42,7 @@ internal sealed class Sample {
     }
     // One synthetic left-right sequence. It is opt-in and has no lap identity.
     public static Sample Simulate(double t) {
-        var f=new Sample(t,Mode.Demo);f.Model="296 GT3";
+        var f=new Sample(t,Mode.Demo){Car=DemoCar};
         double p=(t%9+9)%9;
         double gas=1-Smooth((p-.85)/.24)+.19*(Smooth((p-3.25)/.52)-Smooth((p-3.90)/.46))
             +Smooth((p-4.38)/1.75);
@@ -72,7 +74,8 @@ internal sealed class Feed : IDisposable {
     double retryAt=-1,lastChange=-1,opened=-1;
     int packet,autoScale,guess,count;
     int previousSession=-1,previousIndex=-1;
-    string model="",venue="",sessionKey="";
+    Gt3Car carInfo;
+    string venue="",sessionKey="";
     bool moving;
     Mode idle=Mode.Waiting;
     public bool RawClutch,InvertSteer;
@@ -86,7 +89,7 @@ internal sealed class Feed : IDisposable {
     }
     public void Dispose() {
         if(phys!=null)phys.Dispose();if(graph!=null)graph.Dispose();if(stat!=null)stat.Dispose();
-        phys=graph=stat=null;model=venue=sessionKey="";moving=false;autoScale=guess=count=0;
+        phys=graph=stat=null;carInfo=null;venue=sessionKey="";moving=false;autoScale=guess=count=0;
         previousSession=previousIndex=-1;
     }
     public void Reset(){Dispose();idle=Mode.Waiting;retryAt=-1;}
@@ -111,14 +114,13 @@ internal sealed class Feed : IDisposable {
     void ReadIdentity(int session,int index){
         // Only the car and track IDs, before any driver name. Decode only on change.
         stat.ReadArray<byte>(68,identity,0,identity.Length);
-        bool changed=model.Length==0;
+        bool changed=carInfo==null;
         for(int i=0;!changed&&i<identity.Length;i++)changed=identity[i]!=previous[i];
         if(changed){
             Array.Copy(identity,previous,identity.Length);
             string car=Encoding.Unicode.GetString(identity,0,66).Split('\0')[0].Trim();
             string track=Encoding.Unicode.GetString(identity,66,66).Split('\0')[0].Trim();
-            string id=car.ToLowerInvariant();
-            model=id=="ferrari_296_gt3"?"296 GT3":id.StartsWith("ferrari_")?"Ferrari":"ACC";
+            carInfo=Gt3Catalog.Find(car);
             venue=car.Length==0||track.Length==0?"":car+"|"+track;
             autoScale=guess=count=0;
         }
@@ -127,7 +129,7 @@ internal sealed class Feed : IDisposable {
             previousSession=session;previousIndex=index;
         }
     }
-    Sample Waiting(double now,Mode state){return new Sample(now,state){Model=model};}
+    Sample Waiting(double now,Mode state){return new Sample(now,state){Car=carInfo};}
     Sample Disconnect(double now,Mode state){
         Dispose();idle=state;retryAt=now+.75;return Waiting(now,state);
     }
@@ -161,7 +163,7 @@ internal sealed class Feed : IDisposable {
             if(!moving)return Waiting(now,Mode.Waiting);
             bool pit=graph.ReadInt32(160)!=0||graph.ReadInt32(1236)!=0;
             Mode mode=BitConverter.ToInt32(frame,416)!=0?Mode.Auto:pit?Mode.Pit:Mode.Live;
-            var f=new Sample(now,mode){Model=model,RepeatedPacket=!fresh};
+            var f=new Sample(now,mode){Car=carInfo,RepeatedPacket=!fresh};
             f.SessionKey=sessionKey;
             int completed=graph.ReadInt32(132);
             f.Lap=completed>=0?completed:-1;

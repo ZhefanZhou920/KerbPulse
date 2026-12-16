@@ -216,12 +216,19 @@ internal static class HudFeedTest {
             Check(s.SessionKey!=key&&history.Items.Count==1,"session switch clears history");
             key=s.SessionKey;m.G.Write(1320,2);s=m.Read(f,.12,Mode.Live);
             Check(s.SessionKey!=key,"session index distinguishes heats");
+            var steering=new SteeringMap();
+            m.P.Write(24,.25f);
             key=s.SessionKey;m.Track("spa");s=m.Read(f,.13,Mode.Live);
             Check(s.SessionKey!=key&&s.SessionKey.Contains("spa"),"track change");
+            Near(steering.Degrees(s),100f,"296 quarter turn");
             m.Model("ferrari_488_gt3");s=m.Read(f,.14,Mode.Live);history.Push(s);
+            Near(steering.Degrees(s),60f,"switch to 488");
             key=s.SessionKey;m.Model("ferrari_488_gt3_evo");s=m.Read(f,.15,Mode.Live);history.Push(s);
-            Check(s.SessionKey!=key&&history.Items.Count==1,"different cars with identical display labels");
-            m.Track("");s=m.Read(f,.16,Mode.Live);
+            Check(s.SessionKey!=key&&history.Items.Count==1&&s.Model=="488 Evo","different cars with identical lock");
+            m.Model("mclaren_720s_gt3_evo");m.P.Write(24,-.25f);s=m.Read(f,.155,Mode.Live);
+            Near(steering.Degrees(s),-60f,"McLaren left");
+            m.Model("unidentified");m.Track("");s=m.Read(f,.16,Mode.Live);
+            Check(float.IsNaN(steering.Degrees(s))&&s.Steer==-.25f,"unknown model keeps input only");
             Check(s.SessionKey=="","no lap comparison until track is known");
             m.G.Write(4,3);s=m.Read(f,.17,Mode.Paused);history.Push(s);
             Check(history.Items.Count==0&&float.IsNaN(s.Steer)&&!s.AbsActive.HasValue&&float.IsNaN(s.Pressure[3]),"pause blanks telemetry");
@@ -249,7 +256,7 @@ internal static class HudFeedTest {
             for(int k=1;k<7;k++)m.Read(f,.5+.01*k,Mode.Live);
             Check(f.Effective==scale,"lock scale for this session");
             m.Model("ferrari_488_gt3");s=m.Read(f,1,Mode.Live);
-            Check(f.Effective==0&&s.Model=="Ferrari","recalibrate on model change");
+            Check(f.Effective==0&&s.Model=="488 GT3","recalibrate on model change");
             for(int i=1;i<=4;i++)s=m.Read(f,1+.01*i,Mode.Live);
             Check(f.Effective!=scale&&f.Effective!=0,"recalibrated opposite scale");
             CheckWheels(s);
@@ -275,11 +282,12 @@ internal static class HudFeedTest {
         // A point on the exact inclusive boundary may round to either side.
         Check(h.Items.Count>=500&&h.Items.Count<=501,"only last five seconds of history");
         Check(h.Last.Time-h.Items.Peek().Time<=5.000001,"history upper bound");
-        h.Push(new Sample(20,Mode.Live){Model="296 GT3"});
+        var car=Gt3Catalog.Find("ferrari_296_gt3");
+        h.Push(new Sample(20,Mode.Live){Car=car});
         Check(h.Items.Count==1,"no demo in live history");
-        h.Push(new Sample(20.1,Mode.Pit){Model="296 GT3"});
+        h.Push(new Sample(20.1,Mode.Pit){Car=car});
         Check(h.Items.Count==2,"pit continuity");
-        h.Push(new Sample(21,Mode.Live){Model="296 GT3"});
+        h.Push(new Sample(21,Mode.Live){Car=car});
         Check(h.Items.Count==1,"history gap");
         h.Push(new Sample(21.1,Mode.Stale));Check(h.Items.Count==0,"stale drops history");
     }
