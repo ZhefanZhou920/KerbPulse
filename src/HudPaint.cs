@@ -169,9 +169,14 @@ internal sealed class PaintHUD : IDisposable {
         Text(Speed(f.Active?f.SpeedKmh:float.NaN),122,264,16,text,true,2);
         Text("km/h",160,264,11,muted,false,2);
         Line(178,256,178,272,line);
-        Text("上圈同位置",195,264,12,muted,true,0,true);
-        Text(Speed(a.Matched?a.PrevSpeedKmh:float.NaN),307,264,16,muted,true,2);
-        Text("km/h",345,264,11,muted,false,2);
+        if(a.Matched){
+            Text(a.PreviousTimed?"上圈同位置":"上圈·参考",195,264,12,muted,true,0,true);
+            Text(Speed(a.PrevSpeedKmh),307,264,16,muted,true,2);
+            Text("km/h",345,264,11,muted,false,2);
+        }else{
+            Text("上圈",195,264,12,muted,true,0,true);
+            Text(a.PendingLabel(f),345,264,11.5f,muted,false,2,true);
+        }
     }
     void InputPanel(History hist){
         Sample f=hist.Last;

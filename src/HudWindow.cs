@@ -15,7 +15,7 @@ using System.Reflection;
 [assembly: AssemblyTitle("KerbPulse · ACC HUD")]
 [assembly: AssemblyProduct("KerbPulse")]
 [assembly: AssemblyDescription("Read-only ACC steering, pedal, tyre and suspension display")]
-[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.2.1.0")]
 namespace KerbPulse {
 internal static class Native {
     public const int Layer=0x80000, Tool=0x80, Through=0x20, NoActivate=0x08000000;
@@ -338,7 +338,7 @@ internal sealed partial class Window : Form {
         feed.InvertSteer=prefs.InvertSteer=invert;
         prefs.SteeringScale=Prefs.Clip(range,100,12000);
         feed.SteerRange=prefs.SteeringScale/1000f;
-        history.Clear();Save();TickHUD();Redraw();
+        history.ClearTraces();Save();TickHUD();Redraw();
     }
     void SteeringMenu(ToolStripItemCollection menuItems){
         var root=Entry(menuItems,"转向校准",null);
@@ -412,9 +412,9 @@ internal sealed partial class Window : Form {
         var conversions=Entry(m,"悬挂原始单位 · "+units,null);
         foreach(int num in new[]{0,1000,1}){
             int k=num;
-            Entry(conversions.DropDownItems,k==0?"自动判断":k==1?"原始为毫米":"原始为米",delegate{prefs.Units=feed.Units=k;history.Clear();Save();},prefs.Units==k);
+            Entry(conversions.DropDownItems,k==0?"自动判断":k==1?"原始为毫米":"原始为米",delegate{prefs.Units=feed.Units=k;history.ClearTraces();Save();},prefs.Units==k);
         }
-        Entry(m,"离合显示原始值（反向）",delegate{prefs.RawClutch=feed.RawClutch=!prefs.RawClutch;history.Clear();Save();},prefs.RawClutch);
+        Entry(m,"离合显示原始值（反向）",delegate{prefs.RawClutch=feed.RawClutch=!prefs.RawClutch;history.ClearTraces();Save();},prefs.RawClutch);
         SteeringDisplayMenu(m);
         SteeringMenu(m);
         Entry(m,"模拟演示（非实测）",Demo,sim).Enabled=sim||!history.Last.Active;

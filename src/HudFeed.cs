@@ -12,7 +12,7 @@ internal sealed class Sample {
     public float RawSteer=float.NaN,Steer=float.NaN,SpeedKmh=float.NaN,Progress=float.NaN;
     public bool? AbsActive,TcActive,ValidLap;
     public bool RepeatedPacket;
-    public int AbsLevel=-1,TcLevel=-1,Lap=-1;
+    public int AbsLevel=-1,TcLevel=-1,Lap=-1,LapTimeMs=-1;
     public string SessionKey="";
     static float[] UnknownWheels(){return new[]{float.NaN,float.NaN,float.NaN,float.NaN};}
     public double Time;
@@ -125,7 +125,7 @@ internal sealed class Feed : IDisposable {
             autoScale=guess=count=0;
         }
         if(changed||session!=previousSession||index!=previousIndex){
-            sessionKey=venue.Length==0||session<0?"":venue+"|"+session+"|"+index;
+            sessionKey=venue.Length==0?"":venue+"|"+session+"|"+index;
             previousSession=session;previousIndex=index;
         }
     }
@@ -167,6 +167,8 @@ internal sealed class Feed : IDisposable {
             f.SessionKey=sessionKey;
             int completed=graph.ReadInt32(132);
             f.Lap=completed>=0?completed:-1;
+            int elapsed=graph.ReadInt32(140);
+            f.LapTimeMs=elapsed>=0&&elapsed<86400000?elapsed:-1;
             float progress=graph.ReadSingle(248);
             f.Progress=InRange(progress,0,1)?progress:float.NaN;
             f.ValidLap=Flag(graph.ReadInt32(1408));
@@ -216,15 +218,17 @@ internal sealed class History {
     public readonly AssistWindow Assists=new AssistWindow();
     public readonly Queue<Sample> Items=new Queue<Sample>(360);
     public Sample Last=new Sample(0,Mode.Waiting);
-    public void Clear(){Items.Clear();Assists.Clear();}
+    public void ClearTraces(){Items.Clear();}
+    public void Clear(){ClearTraces();Assists.Clear();}
     public void Push(Sample now){
         if(!now.Active||now.Time-Last.Time>.45||now.Time<Last.Time||now.Model!=Last.Model||
-           now.SessionKey!=Last.SessionKey||(now.Status==Mode.Demo)!=(Last.Status==Mode.Demo))Clear();
+           now.SessionKey!=Last.SessionKey||(now.Status==Mode.Demo)!=(Last.Status==Mode.Demo))ClearTraces();
         if(now.Active){
             while(Items.Count>0&&Items.Peek().Time<now.Time-5)Items.Dequeue();
             Items.Enqueue(now);
         }
-        if(now.Active)Assists.Push(now);
+        // Lap matching has its own continuity rules, independent of the five-second plots.
+        Assists.Push(now);
         Last=now;
     }
 }

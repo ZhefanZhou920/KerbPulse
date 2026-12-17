@@ -155,7 +155,8 @@ internal static class HudFeedTest {
                 m.P.Write(348+i*4,432.5f-31*i);
                 m.G.Write(1540+i*4,23.75f); // MFD pressures must not leak into live values.
             }
-            m.G.Write(8,2);m.G.Write(132,4);m.G.Write(248,.375f);m.G.Write(1320,1);
+            m.G.Write(8,2);m.G.Write(132,4);m.G.Write(140,47002);m.G.Write(144,126202);
+            m.G.Write(248,.375f);m.G.Write(1320,1);
             m.G.Write(1404,22604);m.G.Write(1408,1);m.G.Write(1412,10.75f);
             m.G.Write(1264,7);m.G.Write(1268,4);m.G.Write(1272,9);m.G.Write(1276,1);m.G.Write(1280,3);
             m.P.Write(200,1f);m.P.Write(204,0f);m.P.Write(208,.55f);
@@ -166,6 +167,7 @@ internal static class HudFeedTest {
             var s=m.Read(f,.01,Mode.Live);
             Near(s.RawSteer,-.62f,"left raw");Near(s.Steer,-.62f,"left normalized");
             Near(s.SpeedKmh,137.5f,"speed");Near(s.Progress,.375f,"track location");
+            Check(s.LapTimeMs==47002,"current lap timer independent of last lap time");
             Check(s.Lap==4&&s.ValidLap==true&&s.SessionKey.Contains("silverstone")&&s.SessionKey.Contains("ferrari_296_gt3"),"session metadata");
             Check(s.TcLevel==4&&s.AbsLevel==3&&s.AbsActive==false&&s.TcActive==false,"selectors do not trigger interventions");
             for(int i=0;i<4;i++){
@@ -232,6 +234,51 @@ internal static class HudFeedTest {
             Check(s.SessionKey=="","no lap comparison until track is known");
             m.G.Write(4,3);s=m.Read(f,.17,Mode.Paused);history.Push(s);
             Check(history.Items.Count==0&&float.IsNaN(s.Steer)&&!s.AbsActive.HasValue&&float.IsNaN(s.Pressure[3]),"pause blanks telemetry");
+        }
+    }
+    static void PreviousLapFromPages() {
+        // A 100-second lap at 20 Hz. The graphics counter can lag the line or stay at zero.
+        const int steps=2000;
+        foreach(bool stuck in new[]{false,true}) {
+            var id=Guid.NewGuid();
+            using(var m=new Pages(id))
+            using(var feed=new Feed(Prefix(id))) {
+                var history=new History();
+                var comparison=history.Assists;
+                m.Track("silverstone");
+                Expect(feed,0,Mode.Waiting);
+                for(int lap=0;lap<3;lap++) {
+                    for(int i=0;i<steps;i++) {
+                        // Skip ten updates. The gap between the two received samples is 0.55 s.
+                        if(i>=450&&i<460)continue;
+                        int frame=lap*steps+i+1;
+                        int completed=stuck?0:Math.Max(0,lap-(i<7?1:0));
+                        float x=i/(float)steps;
+                        if(i==840)x-=.0006f; // 0.0001 behind the preceding graphics position.
+                        bool valid=i<1000||i>=1150;
+                        m.G.Write(0,frame);m.G.Write(132,completed);m.G.Write(248,x);
+                        m.G.Write(1408,valid?1:0);
+                        // Only the second lap lacks speed here. The first lap must not fill this hole.
+                        m.P.Write(28,lap==1&&i==1700?float.NaN:135f+25f*lap+i*.01f);
+                        var s=m.Read(feed,frame*.05,Mode.Live);
+                        history.Push(s);
+                        if(i==1050)Check(s.ValidLap==false,"invalid section decoded from graphics");
+                        if(lap==0) {
+                            Check(!comparison.Matched,"first lap has no reference");
+                        }else if(lap==2&&i==1700) {
+                            Check(!comparison.Matched&&float.IsNaN(comparison.PrevSpeedKmh),"no speed from two laps ago");
+                        }else if(i==20||i==400||i==500||i==900||i==1200||i==1750||i==steps-1) {
+                            string where="lap "+lap+" at "+i+" (completedLaps "+completed+")";
+                            Check(comparison.Matched,"missing previous speed on "+where);
+                            Near(comparison.PrevSpeedKmh,135f+25f*(lap-1)+i*.01f,"previous speed on "+where);
+                        }
+                    }
+                }
+                // Hold the last matched position and change only the car.
+                m.Model("bmw_m4_gt3");
+                history.Push(m.Read(feed,(3*steps+1)*.05,Mode.Live));
+                Check(!comparison.Matched&&float.IsNaN(comparison.PrevSpeedKmh),"car change clears previous speed");
+            }
         }
     }
     static void AutoUnits(int scale) {
@@ -348,6 +395,7 @@ internal static class HudFeedTest {
             }
             Reading();Console.WriteLine("PASS raw offsets, wheel order, inversion, invalid data, status and timeout");
             InputsAndTelemetry();Console.WriteLine("PASS steering calibration, intervention signals vs selectors, pressures, brake temperatures and lap identity");
+            PreviousLapFromPages();Console.WriteLine("PASS previous speed from mapped pages across three laps, gaps, jitter and delayed or frozen lap counts");
             AutoUnits(1000);AutoUnits(1);Console.WriteLine("PASS scale detection, lock and reset");
             HistoryAndDemo();Console.WriteLine("PASS history, demo isolation");
             Denied();Console.WriteLine("PASS read access denied");

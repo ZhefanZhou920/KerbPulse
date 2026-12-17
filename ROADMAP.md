@@ -1,13 +1,13 @@
 # KerbPulse 开发路线图
 
-**KerbPulse 1.2.0** · 2026 年 12 月 16 日 · Xbox Elite Series 2 · Ferrari 296 GT3
+**KerbPulse 1.2.1** · 2026 年 12 月 17 日 · Xbox Elite Series 2 · Ferrari 296 GT3
 
 目标是让你在车上看清自己的操作，跑完后知道下一圈最值得练哪个弯。下列任务按实现顺序排列，验收条件见对应的 GitHub Issue。
 
 | 进度 | 对应任务 |
 | --- | --- |
 | 1.2.0 已支持 31 款 GT3，待驾驶舱画面对照 | [#1 方向盘与五秒转向曲线](https://github.com/ZhefanZhou920/KerbPulse/issues/1) |
-| 1.1.0 已实现，待游戏内复核 | [#2 ABS、TC、胎压与刹车温度](https://github.com/ZhefanZhou920/KerbPulse/issues/2) |
+| 1.2.1 修复上圈车速丢失，待游戏内复核 | [#2 ABS、TC、胎压与刹车温度](https://github.com/ZhefanZhou920/KerbPulse/issues/2) |
 | 用赛道位置标记驾驶动作 | [#3 轨迹地图和 N24 局部放大](https://github.com/ZhefanZhou920/KerbPulse/issues/3) |
 | 找出反复损失时间的弯道 | [#4 个人最快圈教练](https://github.com/ZhefanZhou920/KerbPulse/issues/4) |
 | 练习稳定换向和线性松刹 | [#5 Xbox Elite 2 专项练习](https://github.com/ZhefanZhou920/KerbPulse/issues/5) |
@@ -22,7 +22,9 @@
 
 ## 2. 最值得增加的遥测
 
-1.2.0 保留电子辅助档位、实时介入灯和踏板曲线上的介入标记，取消累计介入时长。对比区只显示当前车速和上圈同一位置的车速。四轮区域继续显示胎压、刹车盘温度、胎芯温度及悬挂行程。下表保留后续扩展方向，信号定义见 [ACC 共享内存字段文档](https://github.com/rrennoir/PyAccSharedMemory/blob/main/ACCSharedMemoryDocumentationV1.8.12.pdf)。
+1.2.1 修复了短暂掉帧、轻微位置回跳或计圈信号错开时整圈车速丢失的问题。计时无效或未确认的上圈车速会标为参考。下一步在游戏内连续驾驶两圈，复核过线后车速匹配和缺失路段提示。
+
+面板保留电子辅助档位、实时介入灯和踏板曲线上的介入标记。四轮区域显示胎压、刹车盘温度、胎芯温度及悬挂行程。下表保留后续扩展方向，信号定义见 [ACC 共享内存字段文档](https://github.com/rrennoir/PyAccSharedMemory/blob/main/ACCSharedMemoryDocumentationV1.8.12.pdf)。
 
 | 可读取的信号 | 建议显示或计算的结果 |
 | --- | --- |
