@@ -9,49 +9,79 @@ using System.Globalization;
 namespace KerbPulse {
 internal sealed class PaintHUD : IDisposable {
     public SteeringMap Steering=new SteeringMap();
-    public const int Width=360;
-    public const int Full=0,Pedals=1,Chassis=2;
-    public static readonly Rectangle UnlockArea=new Rectangle(276,5,72,31);
-    public static readonly Rectangle LockArea=new Rectangle(253,5,62,31);
-    public static Rectangle ButtonBounds(bool locked,float scale){
-        var r=locked?UnlockArea:LockArea;
-        return Rectangle.Round(new RectangleF(scale*r.Left,scale*r.Top,scale*r.Width,scale*r.Height));
+    public bool LockHot,MenuHot;
+
+    // Single logical coordinate system for the rendered HUD and its native hit targets.
+    public const int Width=360,Full=0,Pedals=1,Chassis=2;
+    internal const int HeaderHeight=40,SpeedTop=236,SpeedHeight=40,AxleHeight=80;
+    const int Edge=12,Gap=8,Mid=Width/2,End=Width-Edge,Footer=28;
+    internal const int PlotLeft=Edge,PlotRight=256,PlotSpan=PlotRight-PlotLeft;
+    internal const int PedalY=100,PedalH=52,SteerY=168,SteerH=40;
+    internal const int Rail=272,RailWidth=End-Rail,WheelX=Rail+RailWidth/2,WheelY=186;
+    internal const int TcY=110,AbsY=140;
+    public static readonly Rectangle UnlockArea=new Rectangle(Width-84,0,80,HeaderHeight);
+    public static readonly Rectangle LockArea=new Rectangle(Width-112,0,68,HeaderHeight);
+    static readonly Rectangle MenuArea=new Rectangle(Width-44,0,44,HeaderHeight);
+    static Rectangle AtScale(Rectangle r,float scale){
+        return Rectangle.FromLTRB((int)Math.Round(r.Left*scale),(int)Math.Round(r.Top*scale),
+            (int)Math.Round(r.Right*scale),(int)Math.Round(r.Bottom*scale));
     }
-    const int WheelHeight=215;
-    static int InputsEnd(bool compare){return compare?281:253;}
+    public static Rectangle ButtonBounds(bool locked,float scale){return AtScale(locked?UnlockArea:LockArea,scale);}
+    public static Rectangle MenuBounds(float scale){return AtScale(MenuArea,scale);}
+    static int InputsEnd(bool compare){return SpeedTop+(compare?SpeedHeight:0);}
     public static int Height(int panel,bool locked,bool compare=true){
-        return (panel==Chassis?42:InputsEnd(compare))+(panel==Pedals?0:WheelHeight)+(locked?0:29);
+        return (panel==Chassis?HeaderHeight:InputsEnd(compare))+(panel==Pedals?0:2*AxleHeight)+(locked?0:Footer);
     }
-    static Color C(int rgb){return Color.FromArgb(255,(rgb>>16)&255,(rgb>>8)&255,rgb&255);}
-    readonly Color text=C(0xF4F6FA),muted=C(0xB1BCCA),dim=C(0x778292),line=Color.FromArgb(82,128,144,163);
-    readonly Color amber=C(0xFFCB7C),blue=C(0x80CBFF),gold=C(0xFFDB67),disc=C(0xFFA38F);
-    readonly Color[] accents={C(0x52EAC0),C(0xFF6155),C(0xAC9BFF)};
-    readonly string[] positions={"FL","FR","RL","RR"};
-    readonly string[] names={"油门","刹车","离合"};
-    readonly Dictionary<string,Font> fonts=new Dictionary<string,Font>();
-    readonly StringFormat sf=new StringFormat(StringFormat.GenericTypographic);
+    static Color C(int rgb){return Color.FromArgb(unchecked((int)0xff000000)|rgb);}
+    // A matte instrument face. Vivid ink is reserved for the corresponding signal.
+    static readonly Color asphalt=C(0x0B1016),strip=C(0x171F29),edge=C(0x35414D),track=C(0x293541),
+        white=C(0xF5F8FC),label=C(0xC4D0DC),soft=C(0xA2B3C4),quiet=C(0x8698AC),
+        brake=C(0xFF7066),gas=C(0x4FE3AF),clutch=C(0xC1ACFF),gold=C(0xFFD36A),
+        travel=C(0x7ECFFF),rubber=C(0xFFD29A),signalRed=C(0xFF554A),
+        key=C(0x27323E),hover=C(0x405569),grid=Color.FromArgb(100,87,107,126);
+    static readonly Color[] pedalInk={gas,brake,clutch};
+    static readonly string[] positions={"FL","FR","RL","RR"};
+    static readonly string[] pedals={"油门","刹车","离合"};
+    readonly Dictionary<int,Font> fonts=new Dictionary<int,Font>();
+    readonly StringFormat sf=new StringFormat(StringFormat.GenericTypographic){
+        LineAlignment=StringAlignment.Center,FormatFlags=StringFormatFlags.NoWrap|StringFormatFlags.NoClip};
     Graphics g;
     Bitmap car;
-    int carPixels;
-    Font F(float size,bool bold,bool cn){
-        string font=cn?"Microsoft YaHei":"Segoe UI";
-        string key=font+size.ToString(CultureInfo.InvariantCulture)+(bold?"B":"R");
-        Font v;
-        if(!fonts.TryGetValue(key,out v)){
-            v=new Font(font,size,bold?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel);
-            fonts.Add(key,v);
+    int carPixels,opacity;
+    const int Regular=0,Heavy=1,Chinese=2,Caption=3,Code=4;
+    Font F(float size,int face){
+        int token=(int)(size*2)*8+face;
+        Font font;
+        if(!fonts.TryGetValue(token,out font)){
+            string family=face==Code?"Bahnschrift":face==Chinese||face==Caption?"Microsoft YaHei UI":"Segoe UI";
+            var style=face==Regular||face==Caption?FontStyle.Regular:FontStyle.Bold;
+            font=new Font(family,size,style,GraphicsUnit.Pixel);
+            fonts.Add(token,font);
         }
-        return v;
+        return font;
     }
     public void Dispose(){
-        foreach(Font f in fonts.Values)f.Dispose();fonts.Clear();sf.Dispose();
+        foreach(Font f in fonts.Values)f.Dispose();
+        fonts.Clear();sf.Dispose();
         if(car!=null)car.Dispose();
     }
-    void Text(string value,float x,float y,float size,Color c,bool bold=false,int align=0,bool cn=false){
-        sf.Alignment=align==1?StringAlignment.Center:align==2?StringAlignment.Far:StringAlignment.Near;
-        sf.LineAlignment=StringAlignment.Center;
-        sf.FormatFlags=StringFormatFlags.NoWrap|StringFormatFlags.NoClip;
-        using(Brush b=new SolidBrush(c))g.DrawString(value,F(size,bold,cn),b,new PointF(x,y),sf);
+    // Segoe UI's tabular digits are right-aligned to a fixed stop. Units stay put.
+    void Text(string value,float x,float y,float size,Color ink,int face=Regular,int align=0){
+        sf.Alignment=(StringAlignment)align;
+        Font font=F(size,face);
+        if(opacity<200&&ink!=asphalt){
+            // Keep glyphs readable on sunlit asphalt even at reduced panel opacity.
+            using(var shadow=new SolidBrush(Color.FromArgb(220,asphalt))){
+                g.DrawString(value,font,shadow,new PointF(x+1,y+1),sf);
+                g.DrawString(value,font,shadow,new PointF(x-1,y),sf);
+                g.DrawString(value,font,shadow,new PointF(x,y-1),sf);
+            }
+        }
+        using(var brush=new SolidBrush(ink))g.DrawString(value,font,brush,new PointF(x,y),sf);
+    }
+    void Number(string s,float right,float y,float size,Color ink,float width){
+        while(size>10&&g.MeasureString(s,F(size,Heavy),PointF.Empty,sf).Width>width)size--;
+        Text(s,right,y,size,ink,Heavy,2);
     }
     void Line(float x,float y,float X,float Y,Color c,float w=1){
         using(Pen p=new Pen(c,w))g.DrawLine(p,x,y,X,Y);
@@ -67,43 +97,69 @@ internal sealed class PaintHUD : IDisposable {
         p.AddArc(x,y,d,d,180,90);p.AddArc(x+w-d,y,d,d,270,90);p.AddArc(x+w-d,y+h-d,d,d,0,90);
         p.AddArc(x,y+h-d,d,d,90,90);p.CloseFigure();return p;
     }
-    public static void Mark(Graphics canvas,float x,float y,float scale){
-        var saved=canvas.Save();
-        canvas.TranslateTransform(x,y);canvas.ScaleTransform(scale,scale);
-        using(var brush=new SolidBrush(C(0xFF5748))){
-            for(int n=0;n<=10;n+=10)canvas.FillPolygon(brush,new PointF[]{new PointF(n+6,0),new PointF(n+13,0),new PointF(n+7,16),new PointF(n,16)});
+    void Pad(float x,float y,float width,float height,float radius,Color c){
+        using(var p=Round(x,y,width,height,radius))
+        using(var b=new SolidBrush(c))g.FillPath(b,p);
+    }
+    void Mark(float x,float y){
+        using(var brush=new SolidBrush(signalRed)){
+            for(int n=0;n<=9;n+=9)g.FillPolygon(brush,new[]{
+                new PointF(x+n+6,y),new PointF(x+n+12,y),new PointF(x+n+6,y+16),new PointF(x+n,y+16)});
         }
-        canvas.Restore(saved);
     }
     void Header(Sample f,bool locked){
-        Mark(g,15,13,.94f);
-        Text("KerbPulse",41,20,14.5f,text,true);
-        Line(115,13,115,28,line);
-        Color signal=f.Status==Mode.Live?accents[0]:(f.Status==Mode.Denied||f.Status==Mode.Invalid)?accents[1]:amber;
+        Mark(Edge,12);
+        var state=g.Save();
+        g.TranslateTransform(38,20);
+        using(var slant=new Matrix(1,0,-.15f,1,0,0))g.MultiplyTransform(slant);
+        Text("KERBPULSE",0,0,14,white,Code);
+        g.Restore(state);
+        Line(124,12,124,28,edge);
+        Color signal=f.Status==Mode.Live?gas:f.Status==Mode.Denied||f.Status==Mode.Invalid?brake:gold;
         var button=locked?UnlockArea:LockArea;
-        float end=button.Left-9;
-        float statusSize=!locked&&f.Label.Length>=4?11.5f:13f;
-        float dot=end-g.MeasureString(f.Label,F(statusSize,true,true),PointF.Empty,sf).Width-9;
-        float modelSize=11.5f;
-        while(modelSize>9&&g.MeasureString(f.Model,F(modelSize,true,false),PointF.Empty,sf).Width>dot-130)modelSize-=.5f;
-        Text(f.Model,122,20,modelSize,muted,true);
-        Dot(dot,21,3.4f,signal);Text(f.Label,end,20.5f,statusSize,signal,true,2,true);
-        Color buttonText=locked?accents[0]:text;
-        using(var box=Round(button.X,button.Y,button.Width,button.Height,7))
-        using(var fill=new SolidBrush(locked?C(0x153C37):C(0x303844)))g.FillPath(fill,box);
-        float lx=button.X+(locked?18:15);
-        Text(locked?"解锁":"锁定",button.Right-(locked?24:21),20,13,buttonText,true,1,true);
-        using(var pn=new Pen(buttonText,1.6f)){
-            g.DrawArc(pn,lx-4,12,8,9,180,locked?180:145);
-            g.DrawLine(pn,lx-4,16,lx-4,20);
-            if(locked)g.DrawLine(pn,lx+4,16,lx+4,20);
-            using(var pad=Round(lx-6,19,12,9,1.9f))g.DrawPath(pn,pad);
-            Dot(lx,23.5f,1.3f,pn.Color);
+        float end=button.Left-8;
+        float statusSize=locked?12:11;
+        float dot=end-g.MeasureString(f.Label,F(statusSize,Chinese),PointF.Empty,sf).Width-8;
+        float modelSize=13;
+        while(modelSize>9&&g.MeasureString(f.Model,F(modelSize,Code),PointF.Empty,sf).Width>dot-140)modelSize--;
+        Text(f.Model,132,20,modelSize,label,Code);
+        Dot(dot,20,3,signal);
+        Text(f.Label,end,20,statusSize,signal,Chinese,2);
+        float lx=button.Left+button.Width/2-16;
+        Pad(button.X+4,6,button.Width-8,28,4,LockHot?hover:key);
+        Text(locked?"解锁":"锁定",lx+10,20,13,white,Chinese);
+        using(var pen=new Pen(white,1.6f)){
+            g.DrawArc(pen,lx-4,12,8,9,180,locked?180:148);
+            g.DrawLine(pen,lx-4,16,lx-4,19);
+            if(locked)g.DrawLine(pen,lx+4,16,lx+4,19);
+            using(var pad=Round(lx-6,19,12,9,1.6f))g.DrawPath(pen,pad);
+            Dot(lx,23.5f,1.3f,white);
         }
-        if(!locked)for(int i=0;i<3;i++)Dot(326+7*i,21,1.7f,text);
-        Line(14,41,346,41,line);
+        if(!locked){
+            if(MenuHot||opacity<200)Pad(MenuArea.X+4,6,32,28,4,MenuHot?hover:key);
+            for(int i=-1;i<=1;i++)Dot(MenuArea.X+20+i*7,20,1.65f,white);
+        }
+        Line(Edge,HeaderHeight,End,HeaderHeight,edge);
     }
-    // All graphs use the same five-second clock. Unknown values break the line.
+    // The end caps repeat the pedal symbols, so colour is not the only key.
+    void Marker(int channel,float x,float y,float r,Color ink){
+        if(channel==1)Rect(x-r,y-r,2*r,2*r,ink);
+        else if(channel==2)Line(x-r-1,y,x+r+1,y,ink,2);
+        else Dot(x,y,r,ink);
+    }
+    void Pedal(Sample f,int channel,int x,int width){
+        bool minor=channel==2;
+        float v=f.Pedal[channel];
+        Color ink=pedalInk[channel],number=minor&&v==0?label:white;
+        int right=x+width,unit=minor?13:17;
+        if(!minor)Marker(channel,x+4,64,3.5f,ink);
+        Text(pedals[channel],minor?x:x+14,64,minor?12:14,minor?label:white,Chinese);
+        Number(f.Active?Math.Round(v*100).ToString("0"):"—",right-unit,minor?63:62,minor?18:28,number,minor?37:59);
+        Text("%",right,minor?65:66,minor?12:15,minor?label:ink,Heavy,2);
+        Rect(x,80,width,7,track);
+        if(f.Active&&v>0)Rect(x,80,width*v,7,ink);
+        for(int i=1;i<4;i++)Rect(x+width*i*.25f-.5f,80,1,7,Color.FromArgb(150,asphalt));
+    }
     static float TimeX(History h,double time,float x,float width){
         return x+width*(1f-(float)(h.Last.Time-time)/5f);
     }
@@ -121,172 +177,220 @@ internal sealed class PaintHUD : IDisposable {
                 started=true;lastX=xx;lastY=yy;
             }
             if(path.PointCount>=2){
-                using(Pen p=new Pen(ink,wheel?1.4f:2f)){
+                using(Pen p=new Pen(ink,wheel?1.5f:idx==2?1.7f:2.3f)){
                     p.LineJoin=LineJoin.Round;p.StartCap=LineCap.Round;p.EndCap=LineCap.Round;
+                    if(opacity<200){
+                        using(var under=new Pen(Color.FromArgb(185,asphalt),p.Width+2)){
+                            under.LineJoin=LineJoin.Round;
+                            if(idx==2)under.DashPattern=new[]{1.4f,.9f};
+                            g.DrawPath(under,path);
+                        }
+                    }
+                    if(idx==2)p.DashPattern=new[]{3f,2f};
                     g.DrawPath(p,path);
                 }
-                if(!wheel&&!steering){
+                if(idx==0||idx==1){
                     path.AddLine(lastX,lastY,lastX,y+height);path.AddLine(lastX,y+height,TimeX(h,h.Items.Peek().Time,x,w),y+height);
                     path.CloseFigure();
-                    using(var b=new LinearGradientBrush(new RectangleF(x,y-1,w,height+3),Color.FromArgb(48,ink),Color.FromArgb(1,ink),90f))g.FillPath(b,path);
+                    using(var b=new LinearGradientBrush(new RectangleF(x,y-1,w,height+3),Color.FromArgb(44,ink),Color.FromArgb(2,ink),90f))g.FillPath(b,path);
                 }
             }
         }
-        if(started)Dot(lastX,lastY,wheel?1.85f:2.55f,ink);
+        if(started)Marker(idx,lastX,lastY,wheel?1.75f:2.8f,ink);
     }
-    const float Left=17,Right=251,Span=Right-Left;
     void Highlight(float start,float end,bool tc,Color color){
-        float width=Math.Max(1.6f,end-start);
-        start=Math.Min(start,Right-width);
-        Rect(start,101,width,57,Color.FromArgb(36,color));
-        Rect(start,tc?96:160,width,3.6f,color);
+        float width=Math.Max(2,end-start);
+        start=Math.Min(start,PlotRight-width);
+        Rect(start,PedalY,width,PedalH,Color.FromArgb(32,color));
+        float y=tc?PedalY-6:PedalY+PedalH+3;
+        if(opacity<200)Rect(start-1,y-1,width+2,5,asphalt);
+        Rect(start,y,width,3,color);
     }
     void Events(History h,bool tc,Color color){
         float start=-1;
         foreach(Sample p in h.Items){
             bool on=(tc?p.TcActive:p.AbsActive)==true;
-            if(on&&start<0)start=TimeX(h,p.Time,Left,Span);
+            if(on&&start<0)start=TimeX(h,p.Time,PlotLeft,PlotSpan);
             if(!on&&start>=0){
-                Highlight(start,TimeX(h,p.Time,Left,Span),tc,color);start=-1;
+                Highlight(start,TimeX(h,p.Time,PlotLeft,PlotSpan),tc,color);start=-1;
             }
         }
-        if(start>=0)Highlight(start,Right,tc,color);
+        if(start>=0)Highlight(start,PlotRight,tc,color);
     }
     void AssistLight(string name,int level,bool? on,int y,Color ink){
         bool lit=on==true;
-        Color fg=lit?C(0x10151B):on.HasValue?text:dim;
-        using(var box=Round(269,y-13,76,26,5))
-        using(var fill=new SolidBrush(lit?ink:C(0x282E38)))g.FillPath(fill,box);
-        Dot(278,y,3,lit?fg:on.HasValue?C(0x525B6B):dim);
-        Text(name,286,y-.5f,13,fg,true);
-        Text(level>=0?level.ToString():"—",338,y-.5f,14,fg,true,2);
+        Color fg=lit?asphalt:on.HasValue?white:soft;
+        Pad(Rail,y-13,RailWidth,26,3,lit?ink:key);
+        if(lit){
+            Line(Rail+6,y+5,Rail+10,y-5,fg,2);
+            Line(Rail+10,y+5,Rail+14,y-5,fg,2);
+        }else{
+            using(var p=new Pen(quiet,1.5f))g.DrawEllipse(p,Rail+7,y-3,6,6);
+        }
+        Text(name,Rail+20,y+1,14,fg,Code);
+        Number(level>=0?level.ToString():"—",End-7,y-1,16,fg,20);
     }
-    static string Speed(float kmh){return float.IsNaN(kmh)?"—":Math.Round(kmh).ToString("0");}
+    // Difference of the two displayed integers, so the values agree at rounding boundaries.
+    internal static string SpeedDelta(float current,float previous){
+        double delta=Math.Round(current)-Math.Round(previous);
+        return delta.ToString("+0;-0;0",CultureInfo.InvariantCulture);
+    }
     void Comparison(History h){
         var a=h.Assists;var f=h.Last;
-        Line(15,248,345,248,line);
-        Text("当前车速",15,264,12,text,true,0,true);
-        Text(Speed(f.Active?f.SpeedKmh:float.NaN),122,264,16,text,true,2);
-        Text("km/h",160,264,11,muted,false,2);
-        Line(178,256,178,272,line);
-        if(a.Matched){
-            Text(a.PreviousTimed?"上圈同位置":"上圈·参考",195,264,12,muted,true,0,true);
-            Text(Speed(a.PrevSpeedKmh),307,264,16,muted,true,2);
-            Text("km/h",345,264,11,muted,false,2);
+        const int y=SpeedTop+SpeedHeight/2;
+        Rect(0,SpeedTop,Width,SpeedHeight,Color.FromArgb(175,strip));
+        Text("车速",Edge,y,13,label,Chinese);
+        bool speed=f.Active&&!float.IsNaN(f.SpeedKmh);
+        Number(speed?Math.Round(f.SpeedKmh).ToString("0"):"—",92,y-1,22,white,44);
+        Text("km/h",100,y,12,label,Heavy);
+        Line(144,y-10,144,y+10,edge);
+        if(a.Matched&&speed){
+            Text(a.PreviousTimed?"上圈同位置":"上圈·参考",156,y,12,label,Chinese);
+            Number(Math.Round(a.PrevSpeedKmh).ToString("0"),260,y-1,19,white,40);
+            Line(272,y-10,272,y+10,edge);
+            Text("Δ",284,y,14,soft,Heavy);
+            Number(SpeedDelta(f.SpeedKmh,a.PrevSpeedKmh),End,y-1,18,white,52);
         }else{
-            Text("上圈",195,264,12,muted,true,0,true);
-            Text(a.PendingLabel(f),345,264,11.5f,muted,false,2,true);
+            Text("上圈",156,y,13,label,Chinese);
+            Text(a.PendingLabel(f),End,y,13,label,Caption,2);
         }
+    }
+    void GraphAxes(){
+        for(int i=0;i<=5;i++){
+            float xx=PlotLeft+PlotSpan*i/5;
+            Line(xx,PedalY,xx,PedalY+PedalH,grid,.8f);
+            Line(xx,SteerY,xx,SteerY+SteerH,grid,.8f);
+        }
+        for(int i=0;i<=2;i++)Line(PlotLeft,PedalY+PedalH*i/2,PlotRight,PedalY+PedalH*i/2,grid,.8f);
+        float zero=SteerY+SteerH/2,half=SteerH/2*Steering.Plot(.5f);
+        Line(PlotLeft,zero,PlotRight,zero,quiet,.9f);
+        using(var guide=new Pen(Color.FromArgb(98,gold),.8f)){
+            guide.DashPattern=new float[]{4,5};
+            g.DrawLine(guide,PlotLeft,zero-half,PlotRight,zero-half);
+            g.DrawLine(guide,PlotLeft,zero+half,PlotRight,zero+half);
+        }
+        Text("右",PlotRight+10,zero-half,11,label,Chinese,1);
+        Text("左",PlotRight+10,zero+half,11,label,Chinese,1);
     }
     void InputPanel(History hist){
         Sample f=hist.Last;
-        for(int k=0;k<3;k++){
-            int x=15+113*k;
-            Text(names[k],x,63,13,accents[k],true,0,true);
-            Text(f.Active?Math.Round(f.Pedal[k]*100).ToString("0")+"%":"—",x+103,62,21,text,true,2);
-            Rect(x,81,103,5,C(0x363C48));if(f.Active&&f.Pedal[k]>0)Rect(x,81,103*f.Pedal[k],5,accents[k]);
-        }
-        for(int i=0;i<=5;i++){
-            float xx=Left+Span*i/5;
-            Line(xx,101,xx,158,line,.7f);Line(xx,175,xx,222,line,.7f);
-        }
-        for(int i=0;i<=2;i++){
-            Line(Left,101+28.5f*i,Right,101+28.5f*i,line,.8f);
-            Line(Left,175+23.5f*i,Right,175+23.5f*i,i==1?dim:line,i==1?1:.8f);
-        }
-        float half=23.5f*Steering.Plot(.5f);
-        using(var guide=new Pen(Color.FromArgb(70,gold),.7f)){
-            guide.DashPattern=new float[]{4,5};
-            g.DrawLine(guide,Left,198.5f-half,Right,198.5f-half);
-            g.DrawLine(guide,Left,198.5f+half,Right,198.5f+half);
-        }
+        // Left and right triggers flank the smaller clutch channel.
+        const int outer=120,inside=Width-Edge*2-outer*2-Gap*2;
+        Pedal(f,1,Edge,outer);
+        Pedal(f,2,Mid-inside/2,inside);
+        Pedal(f,0,End-outer,outer);
+        GraphAxes();
         if(f.Active){
-            Events(hist,true,accents[0]);Events(hist,false,accents[1]);
-            for(int k=2;k>=0;k--)Trace(hist,k,Left,101,Span,57,accents[k]);
-            Trace(hist,-1,Left,175,Span,47,gold);
+            Events(hist,true,gas);Events(hist,false,brake);
+            for(int k=2;k>=0;k--)Trace(hist,k,PlotLeft,PedalY,PlotSpan,PedalH,pedalInk[k]);
+            Trace(hist,-1,PlotLeft,SteerY,PlotSpan,SteerH,gold);
         }else{
             string msg=f.Status==Mode.Denied?"请用相同权限运行 ACC 与面板":f.Status==Mode.Replay?"游戏回放期间不显示实时输入":f.Status==Mode.Paused?"暂停中，等待恢复驾驶":f.Status==Mode.Stale?"信号中断，正在重新连接":f.Status==Mode.Invalid?"请核对 ACC 版本及通道":"进入驾驶后自动连接";
-            Text(msg,134,129,13,muted,false,1,true);
+            Text(msg,PlotLeft+PlotSpan/2,PedalY+PedalH/2,13,label,Caption,1);
         }
-        AssistLight("TC",f.TcLevel,f.TcActive,111,accents[0]);
-        AssistLight("ABS",f.AbsLevel,f.AbsActive,146,accents[1]);
+        AssistLight("TC",f.TcLevel,f.TcActive,TcY,gas);
+        AssistLight("ABS",f.AbsLevel,f.AbsActive,AbsY,brake);
         float degrees=Steering.Degrees(f);
-        HudSteering.Draw(g,307,195,68,degrees);
+        HudSteering.Draw(g,WheelX,WheelY,60,degrees);
         bool hasInput=f.Active&&!float.IsNaN(f.Steer)&&!float.IsInfinity(f.Steer);
         string side=f.Steer<0?"左 ":"右 ";
         string percent=hasInput?(Math.Abs(f.Steer)*100).ToString("0.#")+"%":"—";
         string angle="—";
         if(hasInput){
-            if(float.IsNaN(degrees))angle=percent=="0%"?"回正":side+percent;
+            if(float.IsNaN(degrees))angle=percent=="0%"?"回正":side.Trim();
             else angle=Math.Abs(degrees)<.5?"0°":side+Math.Round(Math.Abs(degrees),MidpointRounding.AwayFromZero).ToString("0")+"°";
         }
-        Text(angle,307,236,13,gold,true,1,true);
-        Text("−5 s",15,236,11.5f,muted);
-        Text("转向",70,236,11.5f,gold,true,0,true);
-        Text(percent,117,236,12,gold,true,1);
-        Text("↑ 右   ↓ 左",150,236,11.5f,gold,true,0,true);
-        Text("现在",253,236,11.5f,muted,false,2,true);
+        Text(angle,WheelX,222,16,gold,Chinese,1);
+        Text("−5 s",Edge,222,12,soft,Heavy);
+        Text("转向",96,222,12,gold,Chinese);
+        Number(percent,176,221,14,gold,52);
+        Text("现在",PlotRight,222,12,soft,Caption,2);
         if(hist.Assists.Enabled)Comparison(hist);
     }
-    void Car(float scale,int y){
-        int pixels=(int)Math.Ceiling(68*scale);
+    void Car(float scale,int centerY){
+        const int width=52,height=102;
+        int pixels=(int)Math.Ceiling(width*scale);
         if(car==null||pixels!=carPixels){
             if(car!=null)car.Dispose();carPixels=pixels;
-            car=new Bitmap(pixels*2,(int)Math.Ceiling(132*scale)*2,PixelFormat.Format32bppPArgb);
-            using(var ctx=Graphics.FromImage(car)){
-                ctx.SmoothingMode=SmoothingMode.AntiAlias;ctx.ScaleTransform(car.Width/68f,car.Height/132f);
-                HudCar.Draw(ctx);
+            car=new Bitmap(pixels*2,(int)Math.Ceiling(height*scale)*2,PixelFormat.Format32bppPArgb);
+            using(var raw=new Bitmap(car.Width,car.Height,PixelFormat.Format32bppPArgb))
+            using(var ctx=Graphics.FromImage(car))
+            using(var attr=new ImageAttributes()){
+                using(var art=Graphics.FromImage(raw)){
+                    art.ScaleTransform(raw.Width/68f,raw.Height/132f);
+                    HudCar.Draw(art);
+                }
+                // A cool, neutral locator for the four corners. Cache it once per scale.
+                attr.SetColorMatrix(new ColorMatrix(new float[][] {
+                    new float[]{.36f,.42f,.48f,0,0},new float[]{.31f,.35f,.38f,0,0},
+                    new float[]{.09f,.1f,.12f,0,0},new float[]{0,0,0,.88f,0},new float[]{0,0,0,0,1}
+                }));
+                ctx.DrawImage(raw,new Rectangle(0,0,car.Width,car.Height),0,0,raw.Width,raw.Height,GraphicsUnit.Pixel,attr);
             }
         }
+        var saved=g.Save();
         g.InterpolationMode=InterpolationMode.HighQualityBicubic;
-        g.DrawImage(car,new Rectangle(146,y,68,132));
+        g.DrawImage(car,new Rectangle(Mid-width/2,centerY-height/2,width,height));
+        g.Restore(saved);
+        Line(Mid-5,centerY-58,Mid,centerY-63,soft,1.6f);
+        Line(Mid,centerY-63,Mid+5,centerY-58,soft,1.6f);
+    }
+    static string Value(bool active,float value,bool tenths){
+        return active&&!float.IsNaN(value)?value.ToString(tenths?"0.0":"0",CultureInfo.InvariantCulture):"—";
+    }
+    void Corner(History hist,int k,int x,int y,int w){
+        Sample f=hist.Last;
+        string temp=Value(f.Active,f.Temp[k],false);
+        string rotor=Value(f.Active,f.BrakeTemp[k],false);
+        string mm=Value(f.Active,f.Travel[k],true);
+        string psi=Value(f.Active,f.Pressure[k],true);
+        int end=x+w;
+        Text(positions[k],x,y+19,17,label,Code);
+        Number(psi,end-24,y+18,22,white,68);
+        Text("psi",end,y+21,12,label,Heavy,2);
+        Text("胎芯",x,y+42,11.5f,label,Caption);
+        Number(temp+(temp=="—"?"":"°"),x+60,y+41,15,rubber,36);
+        Text("盘温",x+68,y+42,11.5f,label,Caption);
+        Number(rotor+(rotor=="—"?"":"°"),end,y+41,15,white,40);
+        Text("行程",x,y+62,11.5f,label,Caption);
+        Line(x+28,y+69,x+64,y+69,edge);
+        if(f.Active)Trace(hist,k+3,x+28,y+52,36,17,travel);
+        Number(mm,end-25,y+61,15,travel,w-94);
+        Text("mm",end,y+63,12,label,Heavy,2);
     }
     void Wheels(History hist,int y,float scale){
-        Sample f=hist.Last;
-        Text("胎芯温度",16,y+15,12,amber,true,0,true);
-        Text("胎压",117,y+15,12,text,true,1,true);
-        Text("刹车盘温度",213,y+15,12,disc,true,1,true);
-        Text("悬挂行程",344,y+15,12,blue,true,2,true);
-        Car(scale,y+53);
-        for(int k=0;k<4;k++){
-            bool right=k%2!=0;
-            float x=right?230:16,top=y+29+90*(k/2);
-            float t=f.Temp[k],travel=f.Travel[k];
-            string temp=f.Active&&!float.IsNaN(t)?Math.Round(t).ToString("0")+"°C":"—";
-            string mm=f.Active&&!float.IsNaN(travel)?travel.ToString("0.0",CultureInfo.InvariantCulture):"—";
-            string psi=f.Active&&!float.IsNaN(f.Pressure[k])?f.Pressure[k].ToString("0.0",CultureInfo.InvariantCulture):"—";
-            string rotor=f.Active&&!float.IsNaN(f.BrakeTemp[k])?Math.Round(f.BrakeTemp[k]).ToString("0")+"°C":"—";
-            Text(positions[k],x,top+11,15,text,true);
-            Text(temp,x+113,top+10,18,amber,true,2);
-            Text("胎压",x,top+31,11.5f,muted,false,0,true);
-            Text(psi,x+86,top+30,15,text,true,2);
-            Text("psi",x+113,top+31,11.5f,muted,false,2);
-            Text("刹车盘",x,top+50,11.5f,muted,false,0,true);
-            Text(rotor,x+113,top+49,15,disc,true,2);
-            float sparkWidth=mm.Length>4?30:38;
-            Text(mm,x+86,top+69,mm.Length>4?13:15,blue,true,2);Text("mm",x+113,top+70,11,muted,false,2);
-            Line(x,top+76,x+sparkWidth,top+76,line);
-            if(f.Active)Trace(hist,k+3,x,top+60,sparkWidth,18,blue);
-            if(k<2)Line(x,top+85,x+114,top+85,line);
+        const int width=132;
+        Car(scale,y+AxleHeight);
+        for(int i=0;i<2;i++){
+            int x=i==0?Edge:End-width;
+            Corner(hist,i,x,y,width);
+            Line(x,y+AxleHeight,x+width,y+AxleHeight,edge);
+            Corner(hist,i+2,x,y+AxleHeight,width);
         }
     }
     public void Render(Graphics canvas,History history,float scale,bool locked,int panel,int alpha){
         bool compare=history.Assists.Enabled;
-        g=canvas;int height=Height(panel,locked,compare);g.ResetTransform();g.Clear(Color.Transparent);
+        g=canvas;opacity=alpha;
+        int height=Height(panel,locked,compare);
+        g.ResetTransform();g.Clear(Color.Transparent);
         g.SmoothingMode=SmoothingMode.AntiAlias;g.TextRenderingHint=TextRenderingHint.AntiAliasGridFit;
         g.ScaleTransform(scale,scale);
-        using(var shape=Round(.7f,.7f,Width-1.4f,height-1.4f,13)){
-            using(var b=new LinearGradientBrush(new Rectangle(0,0,Width,height),Color.FromArgb(alpha,22,26,34),Color.FromArgb(alpha,11,14,20),90f))g.FillPath(b,shape);
-            using(var p=new Pen(Color.FromArgb(95,127,140,161),1))g.DrawPath(p,shape);
-        }
-        Header(history.Last,locked);
-        if(panel!=Chassis)InputPanel(history);
-        if(panel==Full)Line(15,InputsEnd(compare)-1,345,InputsEnd(compare)-1,line);
-        if(panel!=Pedals)Wheels(history,panel==Full?InputsEnd(compare):42,scale);
-        if(!locked){
-            Line(15,height-29,345,height-29,line);
-            Text("拖动定位  ·  右键菜单",15,height-15,12,muted,false,0,true);
-            Text("Ctrl + Shift + F9  锁定",345,height-15,12,text,true,2,true);
+        using(var shape=Round(.6f,.6f,Width-1.2f,height-1.2f,7)){
+            using(var b=new SolidBrush(Color.FromArgb(alpha,asphalt)))g.FillPath(b,shape);
+            var state=g.Save();
+            g.SetClip(shape);
+            Header(history.Last,locked);
+            if(panel!=Chassis)InputPanel(history);
+            if(panel==Full&&!compare)Line(Edge,SpeedTop,End,SpeedTop,edge);
+            if(panel!=Pedals)Wheels(history,panel==Full?InputsEnd(compare):HeaderHeight,scale);
+            if(!locked){
+                int y=height-Footer;
+                Rect(0,y,Width,Footer,strip);
+                Text("拖动定位  ·  右键菜单",Edge,y+14,12,label,Caption);
+                Text("Ctrl + Shift + F9   锁定",End,y+14,12,white,Chinese,2);
+            }
+            g.Restore(state);
+            using(var p=new Pen(Color.FromArgb(175,edge),1))g.DrawPath(p,shape);
         }
         g.Flush();
     }

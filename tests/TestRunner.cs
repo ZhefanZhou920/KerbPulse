@@ -20,7 +20,7 @@ internal static class TestRunner {
             if(!migrated.Locked||migrated.RawClutch||migrated.X!=350||migrated.Y!=380)
                 throw new Exception("Legacy settings were not imported correctly");
             var copy=Prefs.Read(dir);
-            copy.Zoom=130;copy.Locked=false;copy.RawClutch=true;
+            copy.Zoom=200;copy.Locked=false;copy.RawClutch=true;
             copy.InvertSteer=true;copy.SteeringScale=850;copy.Compare=false;
             copy.Steering.Curve=16;copy.Steering.SetLock(car,760);
             if(!copy.Save()||!File.Exists(current)||File.ReadAllText(old)!=fixture)
@@ -31,7 +31,7 @@ internal static class TestRunner {
             var invalid=Prefs.Read(dir);
             if(invalid.Steering.Curve!=8||invalid.Steering.Total(car)!=800||invalid.Steering.Total(Gt3Catalog.Find("fake"))!=0)
                 throw new Exception("Ignore malformed steering settings");
-            if(readBack.Zoom!=130||readBack.Locked||!readBack.RawClutch||readBack.Compare||readBack.SteeringScale!=850||!readBack.InvertSteer)
+            if(readBack.Zoom!=200||readBack.Locked||!readBack.RawClutch||readBack.Compare||readBack.SteeringScale!=850||!readBack.InvertSteer)
                 throw new Exception("KerbPulse.ini must take precedence");
             Console.WriteLine("PASS clean defaults, legacy settings, save, reload and precedence");
             return migrated;
@@ -51,6 +51,7 @@ internal static class TestRunner {
             Gt3CatalogTest.Run();
             SteeringMapTest.Run();
             var settings=TestMigration();
+            HudUiTest.CheckFit();
             HudRenderTest.Run();
             if(args.Length==1)return HudUiTest.Run(settings);
             return 0;

@@ -4,6 +4,45 @@ using System.Drawing;
 using System.Runtime.InteropServices;
 using KerbPulse;
 internal static class HudUiTest {
+    internal static void CheckFit(){
+        // Physical work areas include negative origins, a side taskbar and a narrow display.
+        var displays=new[]{
+            new Rectangle(0,0,1280,720),new Rectangle(0,0,1366,768),
+            new Rectangle(-1920,0,1920,1080),new Rectangle(0,-1440,2560,1440),
+            new Rectangle(1920,0,3840,2160),new Rectangle(-1080,-300,1080,1920),
+            new Rectangle(0,0,3440,1440),new Rectangle(-480,0,480,800),
+            new Rectangle(0,0,2560,1080),new Rectangle(0,0,1080,2340)
+        };
+        foreach(var display in displays){
+            Rectangle work=Rectangle.FromLTRB(display.Left+32,display.Top,display.Right,display.Bottom-32);
+            foreach(int zoom in new[]{65,100,180,200})
+            for(int panel=0;panel<3;panel++)
+            foreach(bool locked in new[]{false,true})
+            foreach(bool compare in new[]{false,true}){
+                float scale;
+                int height=PaintHUD.Height(panel,locked,compare);
+                Rectangle bounds=Prefs.Fit(display,work,height,zoom,1000,1000,out scale);
+                if(scale<=0||!work.Contains(bounds)||bounds.Right!=work.Right||bounds.Bottom!=work.Bottom)
+                    throw new Exception("HUD escaped work area "+work+" at "+zoom+"%: "+bounds);
+                var client=new Rectangle(Point.Empty,bounds.Size);
+                var button=PaintHUD.ButtonBounds(locked,scale);
+                if(button.IsEmpty||!client.Contains(button))throw new Exception("Button outside HUD at "+scale);
+                if(!locked){
+                    var options=PaintHUD.MenuBounds(scale);
+                    if(options.IsEmpty||!client.Contains(options)||button.IntersectsWith(options))
+                        throw new Exception("Menu unreachable at "+scale);
+                }
+                if(display.Height==1080&&zoom==100&&bounds.Width!=324)throw new Exception("1080p default size");
+                if(display.Height==1080&&zoom==200&&panel==PaintHUD.Pedals&&bounds.Width!=648)
+                    throw new Exception("200% must double the default width when space permits");
+            }
+        }
+        // 736/525 rounds up when multiplied back as a float.
+        float fit;
+        var small=new Rectangle(0,0,1366,736);
+        if(Prefs.Fit(small,small,525,200,0,500,out fit).Height!=736)throw new Exception("One-pixel overflow");
+        Console.WriteLine("PASS HUD bounds, hit regions, display and zoom combinations, one-pixel rounding");
+    }
     public static int Run(Prefs fixture){
         Native.Dpi();
         Application.EnableVisualStyles();
@@ -25,6 +64,10 @@ internal sealed partial class Window {
 
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point where);
     [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h,int msg,IntPtr w,IntPtr l);
+    static void CheckNoActivate(IntPtr h){
+        if((Native.GetWindowLong(h,-20)&Native.NoActivate)==0||
+           SendMessage(h,0x21,IntPtr.Zero,IntPtr.Zero).ToInt32()!=3)throw new Exception("HUD may steal game focus");
+    }
     void TestButton(bool isLocked){
         Application.DoEvents();
         if(prefs.Locked!=isLocked||unlock.Visible!=isLocked)throw new Exception("Button visibility");
@@ -32,10 +75,15 @@ internal sealed partial class Window {
         var pt=new Point(Left+area.X+area.Width/2,Top+area.Y+area.Height/2);
         Form button=isLocked?(Form)unlock:this;
         var h=button.Handle;
+        CheckNoActivate(h);
         if(WindowFromPoint(pt)!=h)throw new Exception("Button hit test "+isLocked+" at "+pt+" actual bounds "+button.Bounds);
         var xy=button.PointToClient(pt);
         var l=new IntPtr((xy.Y<<16)|xy.X);
         // Only address this test instance. No system input or external window messages.
+        SendMessage(h,0x200,IntPtr.Zero,l);
+        if(!painter.LockHot||painter.MenuHot)throw new Exception("Lock hover "+isLocked);
+        SendMessage(h,0x2a3,IntPtr.Zero,IntPtr.Zero);
+        if(painter.LockHot)throw new Exception("Lock hover stuck "+isLocked);
         SendMessage(h,0x201,new IntPtr(1),l);
         SendMessage(h,0x202,IntPtr.Zero,l);
         Application.DoEvents();
@@ -43,13 +91,40 @@ internal sealed partial class Window {
         CheckHit(isLocked);
     }
     void CheckHit(bool expected){
-        Point pt=new Point(Left+Width/2,Top+Height/2);
+        // The header stays opaque even when the body contains transparent gaps.
+        Point pt=PointToScreen(new Point((int)(24*scale),(int)(20*scale)));
         IntPtr hit=WindowFromPoint(pt);
         if((hit==Handle)!=expected||(unlock.Visible&&hit==unlock.Handle))throw new Exception("Hit test, expected HUD = "+expected);
     }
     void TestKey(int index){
         var message=Message.Create(Handle,0x312,new IntPtr(71+index),IntPtr.Zero);
         WndProc(ref message);
+    }
+    void TestPositionMenu(){
+        var options=PaintHUD.MenuBounds(scale);
+        int x=options.Left+options.Width/2,y=options.Top+options.Height/2;
+        OnMouseMove(new MouseEventArgs(MouseButtons.None,0,x,y,0));
+        if(!painter.MenuHot||painter.LockHot)throw new Exception("Menu hover");
+        OnMouseDown(new MouseEventArgs(MouseButtons.Left,1,x,y,0));
+        Application.DoEvents();
+        if(!menu.Visible||!menuOpen||editDrag||painter.MenuHot)throw new Exception("Menu button");
+        CheckNoActivate(menu.Handle);
+        ToolStripMenuItem positions=null,zoom=null;
+        foreach(ToolStripItem item in menu.Items){
+            if(item.Text=="快速定位")positions=(ToolStripMenuItem)item;
+            if(item.Text.StartsWith("缩放"))zoom=(ToolStripMenuItem)item;
+        }
+        menu.Close();Application.DoEvents();
+        if(positions==null||positions.DropDownItems.Count!=6||zoom==null)throw new Exception("Position menu");
+        int oldX=prefs.X,oldY=prefs.Y,oldZoom=prefs.Zoom;
+        zoom.DropDownItems[zoom.DropDownItems.Count-1].PerformClick();
+        if(prefs.Zoom!=200)throw new Exception("200% zoom option");
+        for(int i=0;i<6;i++){
+            positions.DropDownItems[i].PerformClick();
+            Point expected=Prefs.Position(Target().WorkingArea,Size,i%2*1000,i/2*500);
+            if(Location!=expected||prefs.Locked||prefs.Zoom!=200)throw new Exception("Placement "+i);
+        }
+        prefs.X=oldX;prefs.Y=oldY;prefs.Zoom=oldZoom;LayoutHud(false);
     }
     void TestSteeringMenu(){
         var car=history.Last.Car;
@@ -103,6 +178,7 @@ internal sealed partial class Window {
         if(negativePeak!=0||positivePeak!=0||feed.SteerRange!=1||feed.InvertSteer)throw new Exception("Reset");
         Console.WriteLine("PASS low speed steering calibration, menu inversion and reset");
         CheckHit(true);
+        TestPositionMenu();
         for(int k=0;k<2;k++){
             menu.Show(new Point(Right,Top));Application.DoEvents();
             bool shown=menuOpen&&menu.Visible&&menu.Items.Count>12;menu.Close();Application.DoEvents();
@@ -118,7 +194,7 @@ internal sealed partial class Window {
         for(int i=1;i<=3;i++){
             TestKey(2);
             if(prefs.Panel!=i%3)throw new Exception("Layout");
-            foreach(int n in new[]{65,100,180}){
+            foreach(int n in new[]{65,100,180,200}){
                 prefs.Zoom=n;LayoutHud(false);CheckHit(false);
                 if(!Target().WorkingArea.Contains(Bounds))throw new Exception("Bounds");
                 ToggleCompare();TestButton(true);TestButton(false);
@@ -127,7 +203,7 @@ internal sealed partial class Window {
                 TestButton(true);TestButton(false);
             }
         }
-        Console.WriteLine("PASS click lock/unlock, 3 layouts x 3 zooms, rest click-through");
+        Console.WriteLine("PASS lock/unlock hover and clicks, positioning, no activation, 3 layouts x 4 zooms, rest click-through");
         TestKey(0);if(Visible||unlock.Visible)throw new Exception("Hide");
         TestKey(0);TestButton(true);TestKey(1);TestKey(1);CheckHit(true);
         TestKey(1);BuildMenu();menu.Items[1].PerformClick();CheckHit(true);

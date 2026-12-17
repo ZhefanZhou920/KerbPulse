@@ -15,7 +15,7 @@ using System.Reflection;
 [assembly: AssemblyTitle("KerbPulse · ACC HUD")]
 [assembly: AssemblyProduct("KerbPulse")]
 [assembly: AssemblyDescription("Read-only ACC steering, pedal, tyre and suspension display")]
-[assembly: AssemblyVersion("1.2.1.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
 namespace KerbPulse {
 internal static class Native {
     public const int Layer=0x80000, Tool=0x80, Through=0x20, NoActivate=0x08000000;
@@ -100,6 +100,18 @@ internal sealed class Prefs {
         return new Point(r.Left+(int)Math.Round(Math.Max(0,r.Width-sz.Width)*Clip(x,0,1000)/1000.0),
                          r.Top+(int)Math.Round(Math.Max(0,r.Height-sz.Height)*Clip(y,0,1000)/1000.0));
     }
+    // Per-monitor awareness gives us physical pixels. Keep the HUD proportional
+    // to the screen's short edge, without applying the OS text scale a second time.
+    internal static Rectangle Fit(Rectangle display,Rectangle work,int height,int zoom,int x,int y,out float scale){
+        int edge=Math.Min(display.Width,display.Height);
+        double baseline=Math.Max(.90,Math.Min(1.65,edge/1260.0));
+        double fit=Math.Min(work.Width/(double)PaintHUD.Width,work.Height/(double)height);
+        scale=(float)Math.Min(baseline*Clip(zoom,65,200)/100.0,fit);
+        // A rounded float multiplied by the layout height can exceed the limit by one pixel.
+        var size=new Size(Math.Min(work.Width,(int)Math.Ceiling(PaintHUD.Width*scale)),
+                          Math.Min(work.Height,(int)Math.Ceiling(height*scale)));
+        return new Rectangle(Position(work,size,x,y),size);
+    }
     public static Prefs Read(string directory){
         var a=new Prefs(directory);
         try{
@@ -116,7 +128,7 @@ internal sealed class Prefs {
                 }
                 switch(kv[0]){
                     case "x":a.X=Clip(v,0,1000);break;case "y":a.Y=Clip(v,0,1000);break;
-                    case "zoom":a.Zoom=Clip(v,65,180);break;case "alpha":a.Alpha=Clip(v,70,255);break;
+                    case "zoom":a.Zoom=Clip(v,65,200);break;case "alpha":a.Alpha=Clip(v,70,255);break;
                     case "panel":a.Panel=Clip(v,0,2);break;
                     case "locked":a.Locked=v==1;break;
                     // Upgrade both legacy invert values to pedal travel. invert=1 was the v1.0 workaround.
@@ -169,6 +181,15 @@ internal sealed class UnlockButton : Form {
         return surface.PresentRegion(Handle,point,area);
     }
 }
+internal sealed class HudMenu : ContextMenuStrip {
+    protected override CreateParams CreateParams {
+        get{var cp=base.CreateParams;cp.ExStyle|=Native.NoActivate;return cp;}
+    }
+    protected override void WndProc(ref Message m){
+        if(m.Msg==0x21){m.Result=new IntPtr(3);return;}
+        base.WndProc(ref m);
+    }
+}
 internal sealed partial class Window : Form {
     readonly PaintHUD painter=new PaintHUD();
     readonly History history=new History();
@@ -178,13 +199,13 @@ internal sealed partial class Window : Form {
     readonly EventWaitHandle bring;
     readonly bool testing;
     readonly bool[] shortcuts=new bool[4];
-    readonly ContextMenuStrip menu=new ContextMenuStrip();
+    readonly HudMenu menu=new HudMenu();
     readonly NotifyIcon tray=new NotifyIcon();
     readonly Icon appIcon;
     readonly UnlockButton unlock;
     Prefs prefs;
     Surface surface;
-    bool hiddenByUser,gameFront,editDrag,sim,manualEdit,initDone,closing,menuOpen,warned;
+    bool hiddenByUser,gameFront,editDrag,sim,manualEdit,initDone,closing,menuOpen,warned,layoutPending;
     float scale;
     Point origin,dragStart;
     double nextFocus,simStart,nextTop;
@@ -194,6 +215,8 @@ internal sealed partial class Window : Form {
         bring=signal;testing=test;
         unlock=new UnlockButton(RestoreEdit);
         prefs=settings;feed=new Feed(prefix);
+        unlock.MouseMove+=delegate{if(prefs.Locked&&unlock.Visible)SetHot(true,false);};
+        unlock.MouseLeave+=delegate{if(prefs.Locked)SetHot(false,false);};
         painter.Steering=prefs.Steering;
         feed.RawClutch=prefs.RawClutch;feed.Units=prefs.Units;
         feed.InvertSteer=prefs.InvertSteer;feed.SteerRange=prefs.SteeringScale/1000f;
@@ -204,7 +227,7 @@ internal sealed partial class Window : Form {
         appIcon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         if(appIcon!=null)Icon=appIcon;
         menu.ShowImageMargin=true;
-        menu.Opening+=delegate(object sender,CancelEventArgs e){menuOpen=true;BuildMenu();e.Cancel=false;};
+        menu.Opening+=delegate(object sender,CancelEventArgs e){menuOpen=true;SetHot(false,false);BuildMenu();e.Cancel=false;};
         menu.Closed+=delegate{menuOpen=false;};
         tray.Icon=appIcon??SystemIcons.Application;tray.Text="KerbPulse · ACC 遥测";tray.ContextMenuStrip=menu;
         tray.MouseDoubleClick+=delegate(object o,MouseEventArgs e){if(e.Button==MouseButtons.Left)RestoreEdit();};
@@ -237,7 +260,7 @@ internal sealed partial class Window : Form {
     protected override void OnVisibleChanged(EventArgs e){
         base.OnVisibleChanged(e);
         if(!initDone||closing)return;
-        if(!Visible)unlock.Hide();
+        if(!Visible){SetHot(false,false,false);unlock.Hide();}
         else Redraw();
     }
     void Notice(string s){if(!testing&&tray.Visible)tray.ShowBalloonTip(4000,"KerbPulse",s,ToolTipIcon.Info);}
@@ -248,13 +271,13 @@ internal sealed partial class Window : Form {
     }
     void LayoutHud(bool persist){
         var screen=Target();Rectangle r=screen.WorkingArea;
-        int H=PaintHUD.Height(prefs.Panel,prefs.Locked,prefs.Compare);
-        float baseline=Math.Max(.90f,Math.Min(1.65f,screen.Bounds.Height/1260f));
-        scale=Math.Min(baseline*prefs.Zoom/100f,Math.Min(r.Width/(float)PaintHUD.Width,r.Height/(float)H));
-        Size size=new Size((int)Math.Ceiling(PaintHUD.Width*scale),(int)Math.Ceiling(H*scale));
-        Point loc=Prefs.Position(r,size,prefs.X,prefs.Y);
+        if(r.Width<=0||r.Height<=0)return;
+        int height=PaintHUD.Height(prefs.Panel,prefs.Locked,prefs.Compare);
+        Rectangle layout=Prefs.Fit(screen.Bounds,r,height,prefs.Zoom,prefs.X,prefs.Y,out scale);
+        Size size=layout.Size;Point loc=layout.Location;
+        SetHot(false,false,false);
         if(surface==null||surface.Size!=size){if(surface!=null)surface.Dispose();surface=new Surface(size);}
-        Bounds=new Rectangle(loc,size);
+        Bounds=layout;
         if(IsHandleCreated){
             int style=Native.GetWindowLong(Handle,-20);
             int updated=prefs.Locked?style|Native.Through:style&~Native.Through;
@@ -265,11 +288,21 @@ internal sealed partial class Window : Form {
         if(persist)Save();
     }
     void RememberPosition(){
-        Rectangle r=Screen.FromRectangle(Bounds).WorkingArea;
-        prefs.Monitor=Screen.FromRectangle(Bounds).DeviceName;
-        prefs.X=Prefs.Clip((int)Math.Round(1000.0*(Left-r.Left)/Math.Max(1,r.Width-Width)),0,1000);
-        prefs.Y=Prefs.Clip((int)Math.Round(1000.0*(Top-r.Top)/Math.Max(1,r.Height-Height)),0,1000);
+        var screen=Screen.FromRectangle(Bounds);
+        Rectangle r=screen.WorkingArea;
+        prefs.Monitor=screen.DeviceName;
+        float nextScale;
+        int height=PaintHUD.Height(prefs.Panel,prefs.Locked,prefs.Compare);
+        var size=Prefs.Fit(screen.Bounds,r,height,prefs.Zoom,0,0,out nextScale).Size;
+        prefs.X=Prefs.Clip((int)Math.Round(1000.0*(Left-r.Left)/Math.Max(1,r.Width-size.Width)),0,1000);
+        prefs.Y=Prefs.Clip((int)Math.Round(1000.0*(Top-r.Top)/Math.Max(1,r.Height-size.Height)),0,1000);
         LayoutHud(true);
+    }
+    void SetHot(bool button,bool options,bool repaint=true){
+        if(closing||(painter.LockHot==button&&painter.MenuHot==options))return;
+        painter.LockHot=button;painter.MenuHot=options;
+        Cursor=(!prefs.Locked&&(button||options))?Cursors.Hand:Cursors.Default;
+        if(repaint)Redraw();
     }
     void Redraw(){
         if(closing||!IsHandleCreated||surface==null)return;
@@ -390,6 +423,9 @@ internal sealed partial class Window : Form {
         ToolStripMenuItem e=new ToolStripMenuItem(title);e.Checked=check;
         if(action!=null)e.Click+=delegate{action();};items.Add(e);return e;
     }
+    void PositionEntry(ToolStripItemCollection items,string title,int x,int y){
+        Entry(items,title,delegate{prefs.X=x;prefs.Y=y;LayoutHud(true);},prefs.X==x&&prefs.Y==y);
+    }
     string Key(int i){return shortcuts[i]?"Ctrl+Shift+F"+(8+i):"快捷键不可用";}
     void BuildMenu(){
         while(menu.Items.Count>0){var item=menu.Items[0];menu.Items.RemoveAt(0);item.Dispose();}
@@ -403,7 +439,11 @@ internal sealed partial class Window : Form {
         for(int i=0;i<3;i++){int k=i;Entry(modes.DropDownItems,new[]{"全部","踏板与转向","仅四轮数据"}[k],delegate{SetPanel(k);},prefs.Panel==k);}
         Entry(m,"显示当前与上圈同位置车速",ToggleCompare,prefs.Compare);
         var size=Entry(m,"缩放　"+prefs.Zoom+"%",null);
-        foreach(int i in new[]{65,75,85,100,115,130,155,180}){int k=i;Entry(size.DropDownItems,k+"%",delegate{prefs.Zoom=k;LayoutHud(true);},prefs.Zoom==k);}
+        foreach(int i in new[]{65,75,85,100,115,130,155,180,200}){int k=i;Entry(size.DropDownItems,k+"%",delegate{prefs.Zoom=k;LayoutHud(true);},prefs.Zoom==k);}
+        var positions=Entry(m,"快速定位",null).DropDownItems;
+        PositionEntry(positions,"左上角",0,0);PositionEntry(positions,"右上角",1000,0);
+        PositionEntry(positions,"左侧居中",0,500);PositionEntry(positions,"右侧居中",1000,500);
+        PositionEntry(positions,"左下角",0,1000);PositionEntry(positions,"右下角",1000,1000);
         var opacity=Entry(m,"背景不透明度",null);
         foreach(int i in new[]{35,50,65,80,90,100}){int k=i;int a=(int)Math.Round(k*255/100.0);Entry(opacity.DropDownItems,k+"%",delegate{prefs.Alpha=a;Save();Redraw();},prefs.Alpha==a);}
         Entry(m,"重置到主屏左侧",delegate{prefs.Monitor="";prefs.X=18;prefs.Y=455;prefs.Zoom=100;prefs.Alpha=230;RestoreEdit();});
@@ -424,16 +464,28 @@ internal sealed partial class Window : Form {
     }
     protected override void OnMouseDown(MouseEventArgs e){
         if(prefs.Locked)return;
-        if(e.Button==MouseButtons.Right||(e.Y<42*scale&&e.X>=315*scale)){menu.Show(Cursor.Position);return;}
+        if(e.Button==MouseButtons.Right){Capture=false;menu.Show(Cursor.Position);return;}
         if(e.Button!=MouseButtons.Left)return;
         if(PaintHUD.ButtonBounds(false,scale).Contains(e.Location)){SetLock(true);return;}
+        var options=PaintHUD.MenuBounds(scale);
+        if(options.Contains(e.Location)){
+            Capture=false;menu.Show(PointToScreen(new Point(options.Left,options.Bottom)));return;
+        }
+        SetHot(false,false);
         origin=Location;dragStart=Cursor.Position;editDrag=true;Capture=true;
     }
     protected override void OnMouseMove(MouseEventArgs e){
         if(editDrag){
             Point pt=Cursor.Position;
             Native.SetWindowPos(Handle,IntPtr.Zero,origin.X+pt.X-dragStart.X,origin.Y+pt.Y-dragStart.Y,0,0,0x15);
+        }else if(!prefs.Locked&&!menuOpen){
+            bool button=PaintHUD.ButtonBounds(false,scale).Contains(e.Location);
+            SetHot(button,!button&&PaintHUD.MenuBounds(scale).Contains(e.Location));
         }
+    }
+    protected override void OnMouseLeave(EventArgs e){
+        base.OnMouseLeave(e);
+        if(!prefs.Locked)SetHot(false,false);
     }
     protected override void OnMouseUp(MouseEventArgs e){
         if(editDrag){editDrag=false;Capture=false;RememberPosition();}
@@ -449,7 +501,16 @@ internal sealed partial class Window : Form {
             }
             return;
         }
-        if(m.Msg==0x7e&&initDone&&!closing)BeginInvoke(new Action(delegate{if(!closing)LayoutHud(false);}));
+        // Coalesce display and DPI changes. A drag is laid out on the destination
+        // monitor when released, so changing DPI cannot snap it back mid-drag.
+        if((m.Msg==0x7e||m.Msg==0x2e0||(m.Msg==0x1a&&m.WParam.ToInt64()==0x2f))&&
+            initDone&&!closing&&!editDrag&&!layoutPending){
+            layoutPending=true;
+            BeginInvoke(new Action(delegate{
+                try{if(!closing&&!editDrag)LayoutHud(false);}
+                finally{layoutPending=false;}
+            }));
+        }
         base.WndProc(ref m);
     }
     protected override void OnFormClosing(FormClosingEventArgs e){
