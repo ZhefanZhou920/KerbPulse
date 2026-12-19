@@ -15,32 +15,40 @@ internal static class HudUiTest {
         };
         foreach(var display in displays){
             Rectangle work=Rectangle.FromLTRB(display.Left+32,display.Top,display.Right,display.Bottom-32);
+            foreach(bool wide in new[]{true,false})
             foreach(int zoom in new[]{65,100,180,200})
             for(int panel=0;panel<3;panel++)
             foreach(bool locked in new[]{false,true})
             foreach(bool compare in new[]{false,true}){
                 float scale;
-                int height=PaintHUD.Height(panel,locked,compare);
-                Rectangle bounds=Prefs.Fit(display,work,height,zoom,1000,1000,out scale);
+                var layout=new HudLayout(wide,panel,locked,compare);
+                Rectangle bounds=Prefs.Fit(display,work,layout,zoom,1000,1000,out scale);
                 if(scale<=0||!work.Contains(bounds)||bounds.Right!=work.Right||bounds.Bottom!=work.Bottom)
                     throw new Exception("HUD escaped work area "+work+" at "+zoom+"%: "+bounds);
                 var client=new Rectangle(Point.Empty,bounds.Size);
-                var button=PaintHUD.ButtonBounds(locked,scale);
+                var button=layout.ButtonBounds(scale);
                 if(button.IsEmpty||!client.Contains(button))throw new Exception("Button outside HUD at "+scale);
                 if(!locked){
-                    var options=PaintHUD.MenuBounds(scale);
+                    var options=layout.MenuBounds(scale);
                     if(options.IsEmpty||!client.Contains(options)||button.IntersectsWith(options))
                         throw new Exception("Menu unreachable at "+scale);
                 }
-                if(display.Height==1080&&zoom==100&&bounds.Width!=324)throw new Exception("1080p default size");
-                if(display.Height==1080&&zoom==200&&panel==PaintHUD.Pedals&&bounds.Width!=648)
+                if(wide){
+                    var centered=Prefs.Fit(display,work,layout,zoom,500,Prefs.Bottom,out scale);
+                    if(!work.Contains(centered)||Math.Abs(centered.Left+centered.Right-work.Left-work.Right)>1)
+                        throw new Exception("Not bottom centre");
+                    if(display.Height==1080&&zoom==100&&locked&&
+                       bounds.Size!=new Size(new[]{1400,872,752}[panel],108))
+                        throw new Exception("Strip dimensions");
+                }else if(display.Height==1080&&zoom==100&&bounds.Width!=324)throw new Exception("1080p default size");
+                if(!wide&&display.Height==1080&&zoom==200&&panel==PaintHUD.Pedals&&bounds.Width!=648)
                     throw new Exception("200% must double the default width when space permits");
             }
         }
-        // 736/525 rounds up when multiplied back as a float.
+        // The limiting edge must stay in bounds even after rounding a float.
         float fit;
         var small=new Rectangle(0,0,1366,736);
-        if(Prefs.Fit(small,small,525,200,0,500,out fit).Height!=736)throw new Exception("One-pixel overflow");
+        if(Prefs.Fit(small,small,new HudLayout(false,0,false,true),200,0,500,out fit).Height!=736)throw new Exception("One-pixel overflow");
         Console.WriteLine("PASS HUD bounds, hit regions, display and zoom combinations, one-pixel rounding");
     }
     public static int Run(Prefs fixture){
@@ -71,7 +79,7 @@ internal sealed partial class Window {
     void TestButton(bool isLocked){
         Application.DoEvents();
         if(prefs.Locked!=isLocked||unlock.Visible!=isLocked)throw new Exception("Button visibility");
-        var area=PaintHUD.ButtonBounds(isLocked,scale);
+        var area=layout.ButtonBounds(scale);
         var pt=new Point(Left+area.X+area.Width/2,Top+area.Y+area.Height/2);
         Form button=isLocked?(Form)unlock:this;
         var h=button.Handle;
@@ -101,7 +109,7 @@ internal sealed partial class Window {
         WndProc(ref message);
     }
     void TestPositionMenu(){
-        var options=PaintHUD.MenuBounds(scale);
+        var options=layout.MenuBounds(scale);
         int x=options.Left+options.Width/2,y=options.Top+options.Height/2;
         OnMouseMove(new MouseEventArgs(MouseButtons.None,0,x,y,0));
         if(!painter.MenuHot||painter.LockHot)throw new Exception("Menu hover");
@@ -109,22 +117,52 @@ internal sealed partial class Window {
         Application.DoEvents();
         if(!menu.Visible||!menuOpen||editDrag||painter.MenuHot)throw new Exception("Menu button");
         CheckNoActivate(menu.Handle);
-        ToolStripMenuItem positions=null,zoom=null;
+        ToolStripMenuItem positions=null,zoom=null,direction=null;
         foreach(ToolStripItem item in menu.Items){
             if(item.Text=="快速定位")positions=(ToolStripMenuItem)item;
+            if(item.Text=="布局")direction=(ToolStripMenuItem)item;
             if(item.Text.StartsWith("缩放"))zoom=(ToolStripMenuItem)item;
         }
         menu.Close();Application.DoEvents();
-        if(positions==null||positions.DropDownItems.Count!=6||zoom==null)throw new Exception("Position menu");
-        int oldX=prefs.X,oldY=prefs.Y,oldZoom=prefs.Zoom;
+        if(positions==null||positions.DropDownItems.Count!=7||zoom==null||direction==null)throw new Exception("Position menu");
+        int oldX=Docking.X,oldY=Docking.Y,oldZoom=Docking.Zoom;
         zoom.DropDownItems[zoom.DropDownItems.Count-1].PerformClick();
-        if(prefs.Zoom!=200)throw new Exception("200% zoom option");
+        if(Docking.Zoom!=200)throw new Exception("200% zoom option");
         for(int i=0;i<6;i++){
             positions.DropDownItems[i].PerformClick();
             Point expected=Prefs.Position(Target().WorkingArea,Size,i%2*1000,i/2*500);
-            if(Location!=expected||prefs.Locked||prefs.Zoom!=200)throw new Exception("Placement "+i);
+            if(Location!=expected||prefs.Locked||Docking.Zoom!=200)throw new Exception("Placement "+i);
         }
-        prefs.X=oldX;prefs.Y=oldY;prefs.Zoom=oldZoom;LayoutHud(false);
+        positions.DropDownItems[6].PerformClick();
+        if(Location!=Prefs.Position(Target().WorkingArea,Size,500,Prefs.Bottom))
+            throw new Exception("Bottom-centre menu");
+        direction.DropDownItems[1].PerformClick();
+        if(layout.Wide||Docking.Zoom!=85||Docking.X!=350||Docking.Y!=380)
+            throw new Exception("Restore saved vertical layout");
+        direction.DropDownItems[0].PerformClick();
+        if(!layout.Wide||Docking.Zoom!=200||Docking.X!=500||Docking.Y!=Prefs.Bottom)
+            throw new Exception("Restore saved horizontal layout");
+        Docking.X=oldX;Docking.Y=oldY;Docking.Zoom=oldZoom;LayoutHud(false);
+    }
+    void TestMatchedLapSwitch(){
+        for(int i=0;i<=1100;i++){
+            var f=Sample.Simulate(5.35-(1100-i)*.1);
+            f.Status=Mode.Live;f.SessionKey="layout";f.Lap=i/1000;f.ValidLap=true;
+            f.Progress=(i%1000)/1000f;if(i<1000)f.SpeedKmh=111;
+            history.Push(f);
+        }
+        int points=history.Items.Count;
+        foreach(bool wide in new[]{false,true}){
+            SetOrientation(wide);
+            for(int i=0;i<3;i++){
+                TestKey(2);
+                if(!history.Assists.Matched||history.Assists.PrevSpeedKmh!=111||
+                   history.Items.Count!=points||PaintHUD.SpeedDelta(history.Last.SpeedKmh,history.Assists.PrevSpeedKmh)!="+6")
+                    throw new Exception("Layout change lost the on-track reference");
+            }
+        }
+        history.Clear();
+        Console.WriteLine("PASS matched lap and five-second traces survive orientation and content changes");
     }
     void TestSteeringMenu(){
         var car=history.Last.Car;
@@ -184,6 +222,7 @@ internal sealed partial class Window {
             bool shown=menuOpen&&menu.Visible&&menu.Items.Count>12;menu.Close();Application.DoEvents();
             if(!shown||menuOpen)throw new Exception("Menu not usable");
         }
+        TestMatchedLapSwitch();
         Demo();
         for(int i=0;i<32;i++)TickHUD();
         if(history.Last.Status!=Mode.Demo||history.Items.Count<30)throw new Exception("Demo");
@@ -191,19 +230,24 @@ internal sealed partial class Window {
         TestSteeringMenu();
         if((Native.GetWindowLong(Handle,-20)&Native.Through)==0)throw new Exception("No click through");
         CheckHit(false);
-        for(int i=1;i<=3;i++){
+        foreach(bool wide in new[]{false,true}){
+          int points=history.Items.Count;
+          SetOrientation(wide);
+          if(history.Items.Count!=points)throw new Exception("Orientation cleared history");
+          for(int i=1;i<=3;i++){
             TestKey(2);
             if(prefs.Panel!=i%3)throw new Exception("Layout");
             foreach(int n in new[]{65,100,180,200}){
-                prefs.Zoom=n;LayoutHud(false);CheckHit(false);
+                Docking.Zoom=n;LayoutHud(false);CheckHit(false);
                 if(!Target().WorkingArea.Contains(Bounds))throw new Exception("Bounds");
                 ToggleCompare();TestButton(true);TestButton(false);
                 if(history.Assists.Enabled)throw new Exception("Comparison toggle");
                 ToggleCompare();
                 TestButton(true);TestButton(false);
             }
+          }
         }
-        Console.WriteLine("PASS lock/unlock hover and clicks, positioning, no activation, 3 layouts x 4 zooms, rest click-through");
+        Console.WriteLine("PASS lock/unlock, independent docking, no activation, 2 orientations x 3 panels x 4 zooms, click-through");
         TestKey(0);if(Visible||unlock.Visible)throw new Exception("Hide");
         TestKey(0);TestButton(true);TestKey(1);TestKey(1);CheckHit(true);
         TestKey(1);BuildMenu();menu.Items[1].PerformClick();CheckHit(true);
