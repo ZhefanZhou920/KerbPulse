@@ -15,7 +15,7 @@ using System.Reflection;
 [assembly: AssemblyTitle("KerbPulse · ACC HUD")]
 [assembly: AssemblyProduct("KerbPulse")]
 [assembly: AssemblyDescription("Read-only ACC steering, pedal, tyre and suspension display")]
-[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyVersion("1.5.0.0")]
 namespace KerbPulse {
 internal static class Native {
     public const int Layer=0x80000, Tool=0x80, Through=0x20, NoActivate=0x08000000;
@@ -99,7 +99,7 @@ internal sealed class Prefs {
     public Placement Current {get{return Wide?Horizontal:Classic;}}
     public int Alpha=230,Panel=0,Units=0;
     public bool Locked,RawClutch,OnlyGame;
-    public bool AutoLock=true,Compare=true,InvertSteer;
+    public bool AutoLock=true,Compare=true,ShowEngine=true,InvertSteer;
     public int SteeringScale=1000; // Raw full-lock magnitude, in thousandths.
     public readonly SteeringMap Steering=new SteeringMap();
     readonly string pathName;
@@ -151,6 +151,7 @@ internal sealed class Prefs {
                     case "steerScale":a.SteeringScale=v>=100&&v<=12000?v:1000;break;
                     case "steerCurve":a.Steering.Curve=v;break;
                     case "compare":a.Compare=v!=0;break;
+                    case "engine":a.ShowEngine=v!=0;break;
                     case "focus":a.OnlyGame=v==1;break;case "autolock":a.AutoLock=v==1;break;
                     case "units":a.Units=v==1000||v==1?v:0;break;
                 }
@@ -165,7 +166,8 @@ internal sealed class Prefs {
                 "wide="+(Wide?1:0),"wideMonitor="+Horizontal.Monitor,"wideX="+Horizontal.X,"wideY="+Horizontal.Y,
                 "wideZoom="+Horizontal.Zoom,"alpha="+Alpha,"panel="+Panel,
                 "locked="+(Locked?1:0),"rawClutch="+(RawClutch?1:0),"focus="+(OnlyGame?1:0),"autolock="+(AutoLock?1:0),"units="+Units,
-                "steerFlip="+(InvertSteer?1:0),"steerScale="+SteeringScale,"compare="+(Compare?1:0),"steerCurve="+Steering.Curve};
+                "steerFlip="+(InvertSteer?1:0),"steerScale="+SteeringScale,"compare="+(Compare?1:0),
+                "engine="+(ShowEngine?1:0),"steerCurve="+Steering.Curve};
             foreach(var pair in Steering.Overrides)lines.Add("lock."+pair.Key+"="+pair.Value);
             File.WriteAllLines(pathName,lines);
             return true;
@@ -297,7 +299,7 @@ internal sealed partial class Window : Form {
     void LayoutHud(bool persist){
         var screen=Target();Rectangle r=screen.WorkingArea;
         if(r.Width<=0||r.Height<=0)return;
-        layout=new HudLayout(prefs.Wide,prefs.Panel,prefs.Locked,prefs.Compare);
+        layout=new HudLayout(prefs.Wide,prefs.Panel,prefs.Locked,prefs.Compare,prefs.ShowEngine);
         Rectangle bounds=Prefs.Fit(screen.Bounds,r,layout,Docking.Zoom,Docking.X,Docking.Y,out scale);
         Size size=bounds.Size;Point loc=bounds.Location;
         SetHot(false,false,false);
@@ -468,6 +470,7 @@ internal sealed partial class Window : Form {
         var modes=Entry(m,"显示内容",null);modes.ShortcutKeyDisplayString=Key(2);
         for(int i=0;i<3;i++){int k=i;Entry(modes.DropDownItems,new[]{"全部","踏板与转向","仅四轮数据"}[k],delegate{SetPanel(k);},prefs.Panel==k);}
         Entry(m,"显示当前与上圈同位置车速",ToggleCompare,prefs.Compare);
+        Entry(m,"显示挡位与转速",delegate{prefs.ShowEngine=!prefs.ShowEngine;LayoutHud(true);},prefs.ShowEngine);
         var size=Entry(m,"缩放　"+Docking.Zoom+"%",null);
         foreach(int i in new[]{65,75,85,100,115,130,155,180,200}){int k=i;Entry(size.DropDownItems,k+"%",delegate{Docking.Zoom=k;LayoutHud(true);},Docking.Zoom==k);}
         var positions=Entry(m,"快速定位",null).DropDownItems;

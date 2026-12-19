@@ -14,18 +14,18 @@ internal static class TestRunner {
             var car=Gt3Catalog.Find("ferrari_296_gt3");
             if(defaults.Steering.Curve!=8||defaults.Steering.Total(car)!=800)throw new Exception("Steering defaults");
             if(defaults.RawClutch||defaults.Locked||!defaults.AutoLock||!defaults.Compare||defaults.InvertSteer||defaults.SteeringScale!=1000)throw new Exception("Default settings");
-            if(!defaults.Wide||defaults.Current.X!=500||defaults.Current.Y!=975||defaults.Current.Zoom!=100)
+            if(!defaults.Wide||!defaults.ShowEngine||defaults.Current.X!=500||defaults.Current.Y!=975||defaults.Current.Zoom!=100)
                 throw new Exception("New installations should open bottom centre");
             string fixture="locked=1\nmonitor=small-screen\nx=350\ny=380\nzoom=85\npanel=0\ninvert=0\nautolock=1\n";
             File.WriteAllText(old,fixture);
             var migrated=Prefs.Read(dir);
             if(!migrated.Locked||migrated.RawClutch||migrated.Classic.X!=350||migrated.Classic.Y!=380||
-               !migrated.Wide||migrated.Current.Monitor!="small-screen"||migrated.Current.X!=500||
+               !migrated.Wide||!migrated.ShowEngine||migrated.Current.Monitor!="small-screen"||migrated.Current.X!=500||
                migrated.Current.Y!=Prefs.Bottom||migrated.Current.Zoom!=100||migrated.Classic.Zoom!=85)
                 throw new Exception("Legacy settings were not imported correctly");
             var copy=Prefs.Read(dir);
             copy.Current.Zoom=200;copy.Current.X=812;copy.Current.Y=940;copy.Current.Monitor="wide-screen";
-            copy.Wide=false;copy.Locked=false;copy.RawClutch=true;
+            copy.Wide=false;copy.ShowEngine=false;copy.Locked=false;copy.RawClutch=true;
             copy.InvertSteer=true;copy.SteeringScale=850;copy.Compare=false;
             copy.Steering.Curve=16;copy.Steering.SetLock(car,760);
             if(!copy.Save()||!File.Exists(current)||File.ReadAllText(old)!=fixture)
@@ -36,7 +36,7 @@ internal static class TestRunner {
             var invalid=Prefs.Read(dir);
             if(invalid.Steering.Curve!=8||invalid.Steering.Total(car)!=800||invalid.Steering.Total(Gt3Catalog.Find("fake"))!=0)
                 throw new Exception("Ignore malformed steering settings");
-            if(readBack.Wide||readBack.Current.Zoom!=85||readBack.Current.Monitor!="small-screen"||
+            if(readBack.Wide||readBack.ShowEngine||readBack.Current.Zoom!=85||readBack.Current.Monitor!="small-screen"||
                readBack.Current.X!=350||readBack.Current.Y!=380)throw new Exception("Classic placement lost");
             readBack.Wide=true;
             if(readBack.Current.Zoom!=200||readBack.Current.Monitor!="wide-screen"||readBack.Current.X!=812||

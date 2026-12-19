@@ -13,6 +13,17 @@ internal sealed class Sample {
     public bool? AbsActive,TcActive,ValidLap;
     public bool RepeatedPacket;
     public int AbsLevel=-1,TcLevel=-1,Lap=-1,LapTimeMs=-1;
+    // Normalised once at the shared-memory boundary. Reverse = -1, neutral = 0.
+    public int? Gear;
+    public int Rpm=-1,MaxRpm=-1;
+    public string GearLabel {get{
+        if(!Active||!Gear.HasValue)return "—";
+        return Gear==-1?"R":Gear==0?"N":Gear.Value.ToString();
+    }}
+    public string RpmLabel {get{return Active&&Rpm>=0?Rpm.ToString():"—";}}
+    public float RevFraction {get{
+        return Active&&MaxRpm>0&&Rpm>=0?Math.Min(1f,Rpm/(float)MaxRpm):float.NaN;
+    }}
     public string SessionKey="";
     static float[] UnknownWheels(){return new[]{float.NaN,float.NaN,float.NaN,float.NaN};}
     public double Time;
@@ -51,6 +62,10 @@ internal sealed class Sample {
         f.Pedal[0]=(float)gas;f.Pedal[1]=(float)brake;f.Pedal[2]=0;
         f.RawSteer=f.Steer=(float)steer;
         f.SpeedKmh=(float)(205+11*Smooth(p/1.1)-106*Smooth((p-1.1)/2.38)+95*Smooth((p-4.6)/4.4));
+        // Demo only. Synthetic shifts illustrate rev drops without a live session.
+        f.Gear=f.SpeedKmh<148?2:f.SpeedKmh<183?3:4;
+        f.Rpm=(int)Math.Round(f.SpeedKmh*(f.Gear==2?49:f.Gear==3?40:33));
+        f.MaxRpm=8000;
         f.AbsLevel=3;f.TcLevel=4;
         f.AbsActive=(p>=1.36&&p<1.72)||(p>=1.83&&p<2.13)||(p>=2.24&&p<2.39);
         f.TcActive=(p>=4.96&&p<5.13)||(p>=5.25&&p<5.52);
@@ -137,7 +152,8 @@ internal sealed class Feed : IDisposable {
         if(now<retryAt)return Waiting(now,idle);
         try {
             if(phys==null){
-                phys=Open(prefix+"physics",frame.Length);graph=Open(prefix+"graphics",1412);stat=Open(prefix+"static",200);
+                phys=Open(prefix+"physics",frame.Length);graph=Open(prefix+"graphics",1412);
+                stat=Open(prefix+"static",0); // Entire read-only view, maxRpm is optional.
                 packet=phys.ReadInt32(0);lastChange=opened=now;moving=false;
             }
             int graphicsPacket=graph.ReadInt32(0);
@@ -175,6 +191,15 @@ internal sealed class Feed : IDisposable {
             f.TcLevel=Level(graph.ReadInt32(1268));
             f.AbsLevel=Level(graph.ReadInt32(1280));
             if(graphicsPacket!=graph.ReadInt32(0))return null;
+            // ACC physics: two int32s between fuel and steering, from the same stable packet.
+            int gear=BitConverter.ToInt32(frame,16),rpm=BitConverter.ToInt32(frame,20);
+            if(gear>=0&&gear<=10)f.Gear=gear-1;
+            if(rpm>=0&&rpm<=20000)f.Rpm=rpm;
+            // Read just maxRpm, skipping all driver fields. Never infer a redline from the observed peak.
+            if(stat.Capacity>=416){
+                int maximum=stat.ReadInt32(412);
+                if(maximum>=1000&&maximum<=20000)f.MaxRpm=maximum;
+            }
             float steer=Read(24),speed=Read(28);
             if(InRange(steer,-12f,12f)){
                 f.RawSteer=steer;

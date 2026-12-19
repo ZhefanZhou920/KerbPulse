@@ -19,9 +19,10 @@ internal sealed partial class PaintHUD : IDisposable {
     internal const int PedalY=100,PedalH=52,SteerY=168,SteerH=40;
     internal const int Rail=272,RailWidth=End-Rail,WheelX=Rail+RailWidth/2,WheelY=186;
     internal const int TcY=110,AbsY=140;
-    static int InputsEnd(bool compare){return SpeedTop+(compare?SpeedHeight:0);}
-    public static int Height(int panel,bool locked,bool compare=true){
-        return (panel==Chassis?HeaderHeight:InputsEnd(compare))+(panel==Pedals?0:2*AxleHeight)+(locked?0:Footer);
+    const int EngineHeight=40;
+    static int InputsEnd(bool compare,bool engine){return SpeedTop+(compare?SpeedHeight:0)+(engine?EngineHeight:0);}
+    public static int Height(int panel,bool locked,bool compare=true,bool engine=true){
+        return (panel==Chassis?HeaderHeight:InputsEnd(compare,engine))+(panel==Pedals?0:2*AxleHeight)+(locked?0:Footer);
     }
     static Color C(int rgb){return Color.FromArgb(unchecked((int)0xff000000)|rgb);}
     // A matte instrument face. Vivid ink is reserved for the corresponding signal.
@@ -229,6 +230,30 @@ internal sealed partial class PaintHUD : IDisposable {
         double delta=Math.Round(current)-Math.Round(previous);
         return delta.ToString("+0;-0;0",CultureInfo.InvariantCulture);
     }
+    void GearTile(Sample f,int x,int y,int w,int h){
+        bool known=f.Active&&f.Gear.HasValue;
+        Pad(x,y,w,h,4,known?white:key);
+        Text(f.GearLabel,x+w*.5f,y+h*.5f,h*.83f,known?asphalt:soft,Code,1);
+    }
+    void RpmValue(Sample f,int right,int y,int size,int width){
+        Number(f.RpmLabel,right-40,y-1,size,white,width);
+        Text("RPM",right,y+1,13,label,Code,2);
+    }
+    void Tachometer(Sample f,int x,int y,int width,int height){
+        float fraction=f.RevFraction;
+        if(float.IsNaN(fraction))return;
+        // A fixed 20-segment scale is a tachometer, not a recommendation to shift.
+        const int segments=20;
+        float step=width/(float)segments;
+        int lit=(int)Math.Floor(fraction*segments);
+        for(int i=0;i<segments;i++)
+            Rect(x+i*step,y,step-1.5f,height,i>=lit?track:i<16?travel:gold);
+    }
+    void EngineRow(Sample f,int top){
+        GearTile(f,Edge,top+4,34,32);
+        Tachometer(f,58,top+15,172,10);
+        RpmValue(f,End,top+20,21,70);
+    }
     void Comparison(History h){
         var a=h.Assists;var f=h.Last;
         const int y=SpeedTop+SpeedHeight/2;
@@ -387,7 +412,8 @@ internal sealed partial class PaintHUD : IDisposable {
             else{
                 if(panel!=Chassis)InputPanel(history);
                 if(panel==Full&&!compare)Line(Edge,SpeedTop,End,SpeedTop,edge);
-                if(panel!=Pedals)Wheels(history,panel==Full?InputsEnd(compare):HeaderHeight,scale);
+                if(layout.Engine)EngineRow(history.Last,InputsEnd(compare,false));
+                if(panel!=Pedals)Wheels(history,panel==Full?InputsEnd(compare,layout.Engine):HeaderHeight,scale);
             }
             if(!locked&&!layout.Wide){
                 int y=height-Footer;

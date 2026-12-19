@@ -17,8 +17,8 @@ internal static class HudStripTest {
         if(!h.Assists.Matched||h.Assists.PrevSpeedKmh!=111)throw new Exception("Mock laps not matched");
         return h;
     }
-    static Bitmap Draw(PaintHUD painter,History h,int panel,bool locked,string name,int alpha=230){
-        var layout=new HudLayout(true,panel,locked,h.Assists.Enabled);
+    static Bitmap Draw(PaintHUD painter,History h,int panel,bool locked,string name,int alpha=230,bool engine=true){
+        var layout=new HudLayout(true,panel,locked,h.Assists.Enabled,engine);
         var b=new Bitmap(layout.Width,layout.Height,PixelFormat.Format32bppPArgb);
         using(var g=Graphics.FromImage(b))painter.Render(g,h,1,layout,alpha);
         if(name!=null)b.Save(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,name+".png"),ImageFormat.Png);
@@ -33,9 +33,35 @@ internal static class HudStripTest {
         }
         if(error>width*12)throw new Exception("Strip moved at "+x+" (total error "+error+")");
     }
+    static void CheckEngine(PaintHUD painter){
+        var h=Stint(5.35);
+        h.Last.Gear=-1;h.Last.Rpm=0;
+        using(var reverse=Draw(painter,h,0,true,"strip-reverse"))
+        using(var off=Draw(painter,h,0,true,"strip-legacy",230,false)){
+            if(reverse.Size!=off.Size||reverse.GetPixel(625,12).R<200||off.GetPixel(625,12).R>150||
+               reverse.GetPixel(623,68).B>125)throw new Exception("Gear tile / engine off");
+            EqualCrop(reverse,off,0,0,610);EqualCrop(reverse,off,790,790,610);
+        }
+        h.Last.Gear=0;h.Last.Rpm=12000;h.Last.MaxRpm=12000;
+        using(var high=Draw(painter,h,0,true,"strip-max")){
+            if(high.GetPixel(623,68).B<200||high.GetPixel(775,68).R<200)
+                throw new Exception("RPM bar full scale");
+        }
+        h.Last.MaxRpm=-1;
+        using(var missing=Draw(painter,h,0,true,"strip-missing-max")){
+            if(missing.GetPixel(623,68).B>60||missing.GetPixel(775,68).R>60)
+                throw new Exception("Unknown limit should hide the RPM bar");
+        }
+        h.Last.Gear=5;h.Last.Rpm=4000;h.Last.MaxRpm=8000;h.Assists.Enabled=false;
+        using(var b=Draw(painter,h,0,true,null)){
+            if(b.GetPixel(695,68).B<200||b.GetPixel(703,68).B>125)
+                throw new Exception("RPM independent of comparison");
+        }
+    }
     public static void Run(){
         using(var painter=new PaintHUD()){
             painter.Steering.Curve=16;
+            CheckEngine(painter);
             var h=Stint(5.35);
             using(var full=Draw(painter,h,0,true,"strip"))
             using(var drive=Draw(painter,h,1,true,"strip-pedals"))

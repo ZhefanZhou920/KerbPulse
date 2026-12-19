@@ -142,6 +142,54 @@ internal static class HudFeedTest {
             }
         }
     }
+    static void EngineTelemetry(){
+        var id=Guid.NewGuid();
+        using(var m=new Pages(id))
+        using(var f=new Feed(Prefix(id))){
+            m.P.Write(12,43.2f);m.P.Write(24,.14f);m.P.Write(28,120f);
+            m.S.Write(408,357f);m.S.Write(412,8000);m.S.Write(416,110f);
+            var s=Expect(f,0,Mode.Waiting);
+            Check(s.GearLabel=="—"&&s.RpmLabel=="—"&&float.IsNaN(s.RevFraction),"startup has no engine data");
+            string[] gears={"R","N","1","2","3","4","5","6","7","8","9"};
+            for(int raw=0;raw<gears.Length;raw++){
+                int rpm=raw==1?0:4100+raw*150;
+                m.P.Write(16,raw);m.P.Write(20,rpm);
+                s=m.Read(f,.01*(raw+1),Mode.Live);
+                Check(s.Gear==raw-1&&s.GearLabel==gears[raw],"raw gear "+raw);
+                Check(s.Rpm==rpm&&s.RpmLabel==rpm.ToString()&&s.MaxRpm==8000,"integer rpm and static limit");
+                Near(s.RevFraction,rpm/8000f,"tachometer");Near(s.Steer,.14f,"adjacent steering");
+                Near(s.SpeedKmh,120,"adjacent speed");
+            }
+            m.P.Write(16,-1);m.P.Write(20,8217);
+            s=m.Read(f,.2,Mode.Live);
+            Check(s.GearLabel=="—"&&s.RpmLabel=="8217"&&s.RevFraction==1,"overrun clamps only the bar");
+            m.P.Write(16,3);m.P.Write(20,-1);
+            s=m.Read(f,.3,Mode.Live);
+            Check(s.GearLabel=="2"&&s.RpmLabel=="—"&&float.IsNaN(s.RevFraction),"negative RPM is unavailable");
+            m.P.Write(16,int.MaxValue);m.P.Write(20,7900f);
+            s=m.Read(f,.4,Mode.Live);
+            Check(s.Gear==null&&s.Rpm<0&&s.Pedal[0]>.7f,"invalid optional channels isolated");
+            m.P.Write(16,4);m.P.Write(20,6000);m.S.Write(412,0);
+            s=m.Read(f,.5,Mode.Live);
+            Check(s.GearLabel=="3"&&s.RpmLabel=="6000"&&float.IsNaN(s.RevFraction),"unknown max retains measured RPM");
+            m.Model("bmw_m4_gt3");m.S.Write(412,7500);
+            s=m.Read(f,.6,Mode.Live);
+            Near(s.RevFraction,.8f,"changed car limit");
+            m.S.Write(412,int.MaxValue);
+            s=m.Read(f,.7,Mode.Live);Check(float.IsNaN(s.RevFraction),"bad max is not reused");
+            m.S.Write(412,8000);m.G.Write(160,1);m.P.Write(16,1);m.P.Write(20,0);
+            s=m.Read(f,.8,Mode.Pit);
+            Check(s.GearLabel=="N"&&s.RpmLabel=="0"&&s.RevFraction==0,"stationary car, engine off");
+            m.G.Write(4,3);s=m.Read(f,.9,Mode.Paused);
+            Check(s.GearLabel=="—"&&s.RpmLabel=="—","paused readout");
+            m.G.Write(4,2);m.G.Write(160,0);m.P.Write(16,2);m.P.Write(20,2000);
+            s=m.Read(f,1,Mode.Live);Check(s.GearLabel=="1"&&s.Rpm==2000,"resume");
+            s=Expect(f,2.2,Mode.Stale);
+            Check(s.GearLabel=="—"&&s.RpmLabel=="—"&&float.IsNaN(s.RevFraction),"no frozen gear after signal loss");
+            var brake=Sample.Simulate(1.96);var exit=Sample.Simulate(5.35);
+            Check(brake.Gear>exit.Gear&&brake.Rpm>0&&exit.Rpm>0,"synthetic downshift");
+        }
+    }
     static void InputsAndTelemetry(){
         var id=Guid.NewGuid();
         using(var m=new Pages(id))
@@ -394,6 +442,7 @@ internal static class HudFeedTest {
                 Child(Guid.ParseExact(args[1],"N"),args[2]);return 0;
             }
             Reading();Console.WriteLine("PASS raw offsets, wheel order, inversion, invalid data, status and timeout");
+            EngineTelemetry();Console.WriteLine("PASS reverse, neutral, forward gears, engine off, rev range, car changes and loss of signal");
             InputsAndTelemetry();Console.WriteLine("PASS steering calibration, intervention signals vs selectors, pressures, brake temperatures and lap identity");
             PreviousLapFromPages();Console.WriteLine("PASS previous speed from mapped pages across three laps, gaps, jitter and delayed or frozen lap counts");
             AutoUnits(1000);AutoUnits(1);Console.WriteLine("PASS scale detection, lock and reset");

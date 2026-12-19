@@ -19,9 +19,14 @@ internal static class HudUiTest {
             foreach(int zoom in new[]{65,100,180,200})
             for(int panel=0;panel<3;panel++)
             foreach(bool locked in new[]{false,true})
+            foreach(bool engine in new[]{true,false})
             foreach(bool compare in new[]{false,true}){
                 float scale;
-                var layout=new HudLayout(wide,panel,locked,compare);
+                var layout=new HudLayout(wide,panel,locked,compare,engine);
+                if(layout.Engine!=(engine&&panel!=PaintHUD.Chassis))
+                    throw new Exception("Engine panel visibility");
+                if(!wide&&layout.Height!=PaintHUD.Height(panel,locked,compare,false)+(layout.Engine?40:0))
+                    throw new Exception("Engine row size");
                 Rectangle bounds=Prefs.Fit(display,work,layout,zoom,1000,1000,out scale);
                 if(scale<=0||!work.Contains(bounds)||bounds.Right!=work.Right||bounds.Bottom!=work.Bottom)
                     throw new Exception("HUD escaped work area "+work+" at "+zoom+"%: "+bounds);
@@ -168,6 +173,18 @@ internal sealed partial class Window {
         int points=history.Items.Count;
         foreach(bool wide in new[]{false,true}){
             SetOrientation(wide);
+            BuildMenu();
+            ToolStripMenuItem engine=null;
+            foreach(ToolStripItem item in menu.Items)
+                if(item.Text=="显示挡位与转速")engine=(ToolStripMenuItem)item;
+            if(engine==null||!engine.Checked||!layout.Engine)throw new Exception("Missing engine menu");
+            int original=layout.Height;
+            engine.PerformClick();
+            if(layout.Engine||prefs.ShowEngine||layout.Height!=original-(wide?0:40))
+                throw new Exception("Toggle engine off");
+            engine.PerformClick();
+            if(!layout.Engine||!prefs.ShowEngine||layout.Height!=original)
+                throw new Exception("Toggle engine on");
             for(int i=0;i<3;i++){
                 TestKey(2);
                 if(!history.Assists.Matched||history.Assists.PrevSpeedKmh!=111||

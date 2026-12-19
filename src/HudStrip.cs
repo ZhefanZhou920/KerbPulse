@@ -6,15 +6,16 @@ namespace KerbPulse {
 // click-through lock window. Removing the outer tables keeps the speed on axis.
 internal struct HudLayout {
     public const int Wing=264,Driver=872,TyreCentre=224,StripHeight=108;
-    public readonly bool Wide,Locked;
+    public readonly bool Wide,Locked,Engine;
     public readonly int Panel,Width,Height,CoreX,CoreWidth;
     public readonly Rectangle Button,Menu;
-    public HudLayout(bool wide,int panel,bool locked,bool compare){
+    public HudLayout(bool wide,int panel,bool locked,bool compare,bool engine=true){
         Wide=wide;Panel=panel;Locked=locked;
+        Engine=engine&&panel!=PaintHUD.Chassis;
         CoreX=panel==PaintHUD.Pedals?0:Wing;
         CoreWidth=panel==PaintHUD.Chassis?TyreCentre:Driver;
         Width=wide?CoreWidth+2*CoreX:PaintHUD.Width;
-        Height=wide?StripHeight+(locked?0:PaintHUD.HeaderHeight):PaintHUD.Height(panel,locked,compare);
+        Height=wide?StripHeight+(locked?0:PaintHUD.HeaderHeight):PaintHUD.Height(panel,locked,compare,Engine);
         Button=locked&&wide?new Rectangle(CoreX+CoreWidth-48,0,48,40):
             locked?new Rectangle(Width-84,0,80,40):new Rectangle(Width-112,0,68,40);
         Menu=locked?Rectangle.Empty:new Rectangle(Width-44,0,44,40);
@@ -45,7 +46,7 @@ internal sealed partial class PaintHUD {
         }else{
             StripHistory(hist);
             StripTrigger(hist.Last,1,225,321);
-            StripSpeed(hist);
+            StripSpeed(hist,layout.Engine);
             StripTrigger(hist.Last,0,563,531);
             StripWheel(hist);
         }
@@ -102,16 +103,34 @@ internal sealed partial class PaintHUD {
         Text(f.Model,x,y,18,white,Code,1);
         Text(f.Label,x,y+26,15,f.Status==Mode.Live?gas:gold,Chinese,1);
     }
-    void StripSpeed(History hist){
+    void StripSpeed(History hist,bool engine){
         const int center=HudLayout.Driver/2;
         var a=hist.Assists;var f=hist.Last;
-        if(!a.Enabled||!f.Active){
+        if(!f.Active||(!a.Enabled&&!engine)){
             StripIdentity(f,center,39);return;
         }
         bool speed=!float.IsNaN(f.SpeedKmh);
-        Text(speed?Math.Round(f.SpeedKmh).ToString("0"):"—",center,29,46,white,Code,1);
-        Text("km/h",center,59,14,label,Heavy,1);
-        Line(center-80,71,center+80,71,edge);
+        string kmh=speed?Math.Round(f.SpeedKmh).ToString("0"):"—";
+        if(engine){
+            // Keep the original pedal columns and lap comparison fixed while changing gear.
+            GearTile(f,center-80,7,46,53);
+            if(a.Enabled){
+                Number(kmh,center+40,23,36,white,68);
+                Text("km/h",center+80,29,12,label,Heavy,2);
+                RpmValue(f,center+80,50,20,68);
+            }else{
+                RpmValue(f,center+80,33,26,68);
+            }
+            Tachometer(f,center-80,65,160,7);
+            if(!a.Enabled){
+                Text(f.Model,center,89,16,label,Code,1);
+                return;
+            }
+        }else{
+            Text(kmh,center,29,46,white,Code,1);
+            Text("km/h",center,59,14,label,Heavy,1);
+            Line(center-80,71,center+80,71,edge);
+        }
         if(a.Matched&&speed){
             Text(a.PreviousTimed?"上圈":"参考",center-79,88,14,label,Chinese);
             Number(Math.Round(a.PrevSpeedKmh).ToString("0"),center-9,87,20,white,40);
