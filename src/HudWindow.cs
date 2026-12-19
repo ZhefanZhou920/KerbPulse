@@ -194,7 +194,13 @@ internal sealed class UnlockButton : Form {
     }
     public bool Present(Form owner,Surface surface,Rectangle area){
         var point=new Point(owner.Left+area.X,owner.Top+area.Y);
-        if(!Visible){Bounds=new Rectangle(point,area.Size);Show(owner);}
+        // The owned window stays visible during layout, DPI and monitor changes.
+        // Move its native hit area explicitly, even when it was already shown.
+        var target=new Rectangle(point,area.Size);
+        if(Bounds!=target)Bounds=target;
+        if(!Visible)Show(owner);
+        if(Bounds!=target&&!Native.SetWindowPos(Handle,new IntPtr(-1),point.X,point.Y,
+            area.Width,area.Height,0x10|0x200))return false; // No activation or owner reordering.
         return surface.PresentRegion(Handle,point,area);
     }
 }

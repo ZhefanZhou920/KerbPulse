@@ -84,7 +84,15 @@ internal sealed partial class Window {
         Form button=isLocked?(Form)unlock:this;
         var h=button.Handle;
         CheckNoActivate(h);
-        if(WindowFromPoint(pt)!=h)throw new Exception("Button hit test "+isLocked+" at "+pt+" actual bounds "+button.Bounds);
+        Rectangle screenArea=area;screenArea.Offset(Location);
+        if(isLocked&&button.Bounds!=screenArea)
+            throw new Exception("Unlock window "+button.Bounds+" does not match lock graphic "+screenArea);
+        if(WindowFromPoint(pt)!=h){
+            throw new Exception("Button hit test "+isLocked+" at "+pt+" actual bounds "+button.Bounds+" target area="+area+
+                " owner="+Bounds+" wide="+layout.Wide+" panel="+layout.Panel+" zoom="+Docking.Zoom+
+                " scale="+scale+" compare="+prefs.Compare+" surface="+surface.Size+" warned="+warned+
+                " pending="+layoutPending+" hit="+WindowFromPoint(pt)+" button="+h);
+        }
         var xy=button.PointToClient(pt);
         var l=new IntPtr((xy.Y<<16)|xy.X);
         // Only address this test instance. No system input or external window messages.
@@ -102,7 +110,13 @@ internal sealed partial class Window {
         // The header stays opaque even when the body contains transparent gaps.
         Point pt=PointToScreen(new Point((int)(24*scale),(int)(20*scale)));
         IntPtr hit=WindowFromPoint(pt);
-        if((hit==Handle)!=expected||(unlock.Visible&&hit==unlock.Handle))throw new Exception("Hit test, expected HUD = "+expected);
+        if((hit==Handle)!=expected||(unlock.Visible&&hit==unlock.Handle)){
+            int style=Native.GetWindowLong(Handle,-20);
+            string state=" wide="+layout.Wide+" panel="+layout.Panel+" zoom="+Docking.Zoom+" locked="+prefs.Locked+
+                " compare="+prefs.Compare+" hit="+hit+" self="+Handle+" unlock="+unlock.Handle+
+                " bounds="+Bounds+" pt="+pt+" style="+style.ToString("X")+" warned="+warned+" visible="+Visible;
+            throw new Exception("Hit test, expected HUD = "+expected+state);
+        }
     }
     void TestKey(int index){
         var message=Message.Create(Handle,0x312,new IntPtr(71+index),IntPtr.Zero);
