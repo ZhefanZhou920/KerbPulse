@@ -21,13 +21,14 @@ internal static class HudUiTest {
             foreach(bool locked in new[]{false,true})
             foreach(bool engine in new[]{true,false})
             foreach(bool stats in new[]{true,false})
+            foreach(bool travel in new[]{true,false})
             foreach(bool compare in new[]{false,true}){
                 float scale;
-                var layout=new HudLayout(wide,panel,locked,compare,engine,stats);
+                var layout=new HudLayout(wide,panel,locked,compare,engine,stats,travel);
                 if(layout.GAndFuel!=(stats&&panel!=PaintHUD.Chassis))throw new Exception("G and fuel visibility");
                 if(layout.Engine!=(engine&&panel!=PaintHUD.Chassis))
                     throw new Exception("Engine panel visibility");
-                if(!wide&&layout.Height!=PaintHUD.Height(panel,locked,compare,false,false)+(layout.Engine?40:0)+(layout.GAndFuel?108:0))
+                if(!wide&&layout.Height!=PaintHUD.Height(panel,locked,compare,false,false)+(layout.Engine?40:0)+(layout.GAndFuel?108:0)+(layout.Travel?24:0))
                     throw new Exception("Engine row size");
                 Rectangle bounds=Prefs.Fit(display,work,layout,zoom,1000,1000,out scale);
                 if(scale<=0||!work.Contains(bounds)||bounds.Right!=work.Right||bounds.Bottom!=work.Bottom)
@@ -45,7 +46,7 @@ internal static class HudUiTest {
                     if(!work.Contains(centered)||Math.Abs(centered.Left+centered.Right-work.Left-work.Right)>1)
                         throw new Exception("Not bottom centre");
                     if(display.Height==1080&&zoom==100&&locked&&
-                       bounds.Size!=new Size(new[]{1400,872,752}[panel]+(layout.GAndFuel?336:0),108))
+                       bounds.Size!=new Size(new[]{1240,872,592}[panel]+(layout.GAndFuel?336:0)+(layout.Travel?160:0),108))
                         throw new Exception("Strip dimensions");
                 }else if(display.Height==1080&&zoom==100&&bounds.Width!=324)throw new Exception("1080p default size");
                 if(!wide&&display.Height==1080&&zoom==200&&panel==PaintHUD.Pedals&&bounds.Width!=648)
@@ -94,6 +95,11 @@ internal sealed partial class Window {
         Rectangle screenArea=area;screenArea.Offset(Location);
         if(isLocked&&button.Bounds!=screenArea)
             throw new Exception("Unlock window "+button.Bounds+" does not match lock graphic "+screenArea);
+        // Let the compositor finish moving the layered surface after rapid layout changes.
+        // Keep the same point and require the actual native button to win the hit test.
+        for(int attempt=0;attempt<125&&WindowFromPoint(pt)!=h;attempt++){
+            System.Threading.Thread.Sleep(16);Application.DoEvents();
+        }
         if(WindowFromPoint(pt)!=h){
             throw new Exception("Button hit test "+isLocked+" at "+pt+" actual bounds "+button.Bounds+" target area="+area+
                 " owner="+Bounds+" wide="+layout.Wide+" panel="+layout.Panel+" zoom="+Docking.Zoom+
@@ -183,6 +189,22 @@ internal sealed partial class Window {
             }
             if(stats==null||!stats.Checked||!layout.GAndFuel)throw new Exception("Missing G and fuel menu");
             int w=layout.Width,h=layout.Height;
+            ToolStripMenuItem travel=null;
+            foreach(ToolStripItem item in menu.Items)if(item.Text=="显示悬挂行程")travel=(ToolStripMenuItem)item;
+            if(travel==null||travel.Checked||layout.Travel)throw new Exception("Travel default");
+            travel.PerformClick();
+            if(!layout.Travel||layout.Width!=w+(wide?160:0)||layout.Height!=h+(wide?0:24))throw new Exception("Show travel");
+            travel.PerformClick();
+            if(layout.Travel||layout.Width!=w||layout.Height!=h)throw new Exception("Hide travel");
+            foreach(ToolStripItem item in menu.Items){
+                if(!item.Text.StartsWith("转速条满格"))continue;
+                var controls=((ToolStripMenuItem)item).DropDownItems;
+                ((NumericUpDown)((ToolStripControlHost)controls[2]).Control).Value=6800;
+                controls[3].PerformClick();
+                if(painter.Revs.Target(history.Last)!=6800)throw new Exception("Apply RPM threshold");
+                controls[1].PerformClick();
+                if(painter.Revs.Target(history.Last)!=7000)throw new Exception("Restore RPM threshold");
+            }
             stats.PerformClick();
             if(layout.GAndFuel||prefs.ShowGAndFuel||layout.Width!=w-(wide?336:0)||layout.Height!=h-(wide?0:108))
                 throw new Exception("Hide G and fuel");

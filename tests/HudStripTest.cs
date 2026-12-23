@@ -9,7 +9,7 @@ internal static class HudStripTest {
         var h=new History();
         for(int i=0;i<=1100;i++){
             var f=Sample.Simulate(time-(1100-i)*.1);
-            f.Status=Mode.Live;f.SessionKey="strip-test";f.ValidLap=true;
+            f.Status=Mode.Live;f.SessionKey="strip-test";f.ValidLap=true;f.Flags=new FlagState();
             f.Progress=(i%1000)/1000f;f.Lap=i/1000;
             if(i<1000)f.SpeedKmh=111;
             h.Push(f);
@@ -17,8 +17,8 @@ internal static class HudStripTest {
         if(!h.Assists.Matched||h.Assists.PrevSpeedKmh!=111)throw new Exception("Mock laps not matched");
         return h;
     }
-    static Bitmap Draw(PaintHUD painter,History h,int panel,bool locked,string name,int alpha=230,bool engine=true,bool stats=false){
-        var layout=new HudLayout(true,panel,locked,h.Assists.Enabled,engine,stats);
+    static Bitmap Draw(PaintHUD painter,History h,int panel,bool locked,string name,int alpha=230,bool engine=true,bool stats=false,bool travel=true){
+        var layout=new HudLayout(true,panel,locked,h.Assists.Enabled,engine,stats,travel);
         var b=new Bitmap(layout.Width,layout.Height,PixelFormat.Format32bppPArgb);
         using(var g=Graphics.FromImage(b))painter.Render(g,h,1,layout,alpha);
         if(name!=null)b.Save(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,name+".png"),ImageFormat.Png);
@@ -47,21 +47,49 @@ internal static class HudStripTest {
             if(high.GetPixel(623,68).B<200||high.GetPixel(775,68).R<200)
                 throw new Exception("RPM bar full scale");
         }
+        h.Last.Car=Gt3Catalog.Find("bmw_m4_gt3");
         h.Last.MaxRpm=-1;
         using(var missing=Draw(painter,h,0,true,"strip-missing-max")){
             if(missing.GetPixel(623,68).B>60||missing.GetPixel(775,68).R>60)
                 throw new Exception("Unknown limit should hide the RPM bar");
         }
-        h.Last.Gear=5;h.Last.Rpm=4000;h.Last.MaxRpm=8000;h.Assists.Enabled=false;
+        h.Last.Gear=5;h.Last.Rpm=7000;h.Last.MaxRpm=8000;h.Assists.Enabled=false;
         using(var b=Draw(painter,h,0,true,null)){
-            if(b.GetPixel(695,68).B<200||b.GetPixel(703,68).B>125)
+            if(b.GetPixel(695,68).R<200||b.GetPixel(703,68).B>125)
                 throw new Exception("RPM independent of comparison");
         }
+        h.Last.Car=Gt3Catalog.Find("296_gt3");
+        h.Assists.Enabled=true;
+        int[] values={0,5999,6000,6500,6600,6999,7000,7147};
+        int[] expected={0,9,10,15,16,19,20,20};
+        for(int k=0;k<values.Length;k++){
+            h.Last.Rpm=values[k];
+            if(painter.Revs.Lights(h.Last)!=expected[k])throw new Exception("RPM scale "+values[k]);
+        }
+        using(var b=Draw(painter,h,0,true,"strip-shift",stats:true)){
+            if(b.GetPixel(791,68).R<200||b.GetPixel(791,68).G>120||b.GetPixel(943,68).R<200)
+                throw new Exception("Full red strip");
+        }
+        h.Last.Pedal[1]=.8f;
+        using(var b=Draw(painter,h,0,true,null)){
+            if(b.GetPixel(623,68).B<200)throw new Exception("No full red while braking");
+        }
+        painter.Revs.Set(h.Last.Car,7400);
+        if(painter.Revs.Lights(h.Last)!=17)throw new Exception("Custom target");
+        painter.Revs.Set(h.Last.Car,0);
     }
     public static void Run(){
         using(var painter=new PaintHUD()){
             painter.Steering.Curve=16;
             CheckEngine(painter);
+            var flags=Stint(5.35);
+            var change=Sample.Simulate(5.4);
+            change.Status=Mode.Live;change.SessionKey="strip-test";change.Lap=1;change.Progress=.101f;
+            change.Flags=new FlagState{Kind=RaceFlag.Yellow,Sectors=6};
+            flags.Push(change);
+            using(var alert=Draw(painter,flags,0,true,"strip-flag",stats:true,travel:false)){
+                if(alert.GetPixel(720,10).R<220)throw new Exception("Flag banner above speed");
+            }
             var h=Stint(5.35);
             using(var full=Draw(painter,h,0,true,"strip-basic"))
             using(var drive=Draw(painter,h,1,true,"strip-pedals-basic"))
@@ -74,15 +102,19 @@ internal static class HudStripTest {
                    full.GetPixel(323,93).R<200||full.GetPixel(452,38).G<170)
                     throw new Exception("Throttle level, TC lamp or event traces");
             }
-            using(var extended=Draw(painter,h,0,true,"strip",stats:true))
+            using(var extended=Draw(painter,h,0,true,"strip-travel",stats:true))
+            using(var compact=Draw(painter,h,0,true,"strip",stats:true,travel:false))
             using(var drive=Draw(painter,h,1,true,"strip-pedals",stats:true))
             using(var basic=Draw(painter,h,0,true,null)){
                 EqualCrop(extended,basic,432,264,872);
+                EqualCrop(extended,compact,264,184,1208);
+                EqualCrop(extended,compact,0,0,180);
+                EqualCrop(extended,compact,1472,1392,178);
                 EqualCrop(extended,drive,272,8,1192);
                 if(extended.GetPixel(1320,40).R<200||extended.GetPixel(1440,40).R>100)
                     throw new Exception("Tank capacity bar");
             }
-            using(var edit=Draw(painter,h,0,false,"strip-edit",stats:true)){}
+            using(var edit=Draw(painter,h,0,false,"strip-edit",stats:true,travel:false)){}
             using(var wait=Draw(painter,new History(),0,false,"strip-waiting",stats:true)){
                 if(wait.GetPixel(1320,80).R>100)throw new Exception("Stale fuel gauge");
             }

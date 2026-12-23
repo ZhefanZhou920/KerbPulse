@@ -1,6 +1,6 @@
 # ACC 共享内存速查
 
-PC 版 Assetto Corsa Competizione · 共享内存 v1.8.12 · KerbPulse 1.6.0
+PC 版 Assetto Corsa Competizione · 共享内存 v1.8.12 · KerbPulse 1.7.0
 
 **直接读取**指 ACC 已经把数值写入共享内存，包括游戏自己算出的估计值。下表列出接口能力，KerbPulse 只读取其中一部分。字段名采用文档里的常见拼法，封装库可能改名。部分字段仅在特定车辆、赛制、服务器或驾驶状态下更新。
 
@@ -62,7 +62,7 @@ PC 版 Assetto Corsa Competizione · 共享内存 v1.8.12 · KerbPulse 1.6.0
 | 项目 | 字段 | 含义与限制 |
 | --- | --- | --- |
 | 车型与赛道 | carModel track sectorCount | 车辆型号、赛道标识、计时段数量。 |
-| 车辆上限 | maxRpm maxFuel | 最高转速、油箱容量。HUD 缺少上限时隐藏对应比例条。 |
+| 车辆上限 | maxRpm maxFuel | 最高转速、油箱容量。转速条可单独设置满格值。缺少油箱容量时隐藏油量条。 |
 | 轮胎名称 | dryTyresName wetTyresName | 干胎和雨胎名称。 |
 | 赛制 | numberOfSessions numCars isOnline penaltiesEnabled | 场次数量、车辆数、是否联机、处罚是否启用。 |
 | 进站窗口 | PitWindowStart PitWindowEnd | 可用进站窗口的起止设置，依赖赛制。 |

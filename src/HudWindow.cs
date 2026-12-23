@@ -15,7 +15,7 @@ using System.Reflection;
 [assembly: AssemblyTitle("KerbPulse · ACC HUD")]
 [assembly: AssemblyProduct("KerbPulse")]
 [assembly: AssemblyDescription("Read-only ACC telemetry HUD with G-meter and fuel estimates")]
-[assembly: AssemblyVersion("1.6.0.0")]
+[assembly: AssemblyVersion("1.7.0.0")]
 namespace KerbPulse {
 internal static class Native {
     public const int Layer=0x80000, Tool=0x80, Through=0x20, NoActivate=0x08000000;
@@ -99,9 +99,10 @@ internal sealed class Prefs {
     public Placement Current {get{return Wide?Horizontal:Classic;}}
     public int Alpha=230,Panel=0,Units=0;
     public bool Locked,RawClutch,OnlyGame;
-    public bool AutoLock=true,Compare=true,ShowEngine=true,ShowGAndFuel=true,InvertSteer;
+    public bool AutoLock=true,Compare=true,ShowEngine=true,ShowGAndFuel=true,ShowTravel,InvertSteer;
     public int SteeringScale=1000; // Raw full-lock magnitude, in thousandths.
     public readonly SteeringMap Steering=new SteeringMap();
+    public readonly RevScale Revs=new RevScale();
     readonly string pathName;
     Prefs(string directory){pathName=Path.Combine(directory,"KerbPulse.ini");}
     public static int Clip(int v,int lo,int hi){return Math.Max(lo,Math.Min(hi,v));}
@@ -126,13 +127,17 @@ internal sealed class Prefs {
         try{
             // An existing KerbPulse profile always wins. The old file is read only.
             string source=File.Exists(a.pathName)?a.pathName:Path.Combine(directory,"Apex-HUD.ini");
-            if(!File.Exists(source)||new FileInfo(source).Length>4096)return a;
+            if(!File.Exists(source)||new FileInfo(source).Length>16384)return a;
             bool wideMonitor=false;
             foreach(string s in File.ReadAllLines(source)){
                 string[] kv=s.Split('=');if(kv.Length!=2)continue;
                 if(kv[0]=="monitor"){a.Classic.Monitor=kv[1];continue;}
                 if(kv[0]=="wideMonitor"){a.Horizontal.Monitor=kv[1];wideMonitor=true;continue;}
                 int v;if(!int.TryParse(kv[1],out v))continue;
+                if(kv[0].StartsWith("rpm.",StringComparison.Ordinal)){
+                    a.Revs.Set(Gt3Catalog.Find(kv[0].Substring(4)),v);
+                    continue;
+                }
                 if(kv[0].StartsWith("lock.",StringComparison.Ordinal)){
                     a.Steering.SetLock(Gt3Catalog.Find(kv[0].Substring(5)),v);
                     continue;
@@ -153,6 +158,7 @@ internal sealed class Prefs {
                     case "compare":a.Compare=v!=0;break;
                     case "engine":a.ShowEngine=v!=0;break;
                     case "gAndFuel":a.ShowGAndFuel=v!=0;break;
+                    case "travel":a.ShowTravel=v==1;break;
                     case "focus":a.OnlyGame=v==1;break;case "autolock":a.AutoLock=v==1;break;
                     case "units":a.Units=v==1000||v==1?v:0;break;
                 }
@@ -169,7 +175,9 @@ internal sealed class Prefs {
                 "locked="+(Locked?1:0),"rawClutch="+(RawClutch?1:0),"focus="+(OnlyGame?1:0),"autolock="+(AutoLock?1:0),"units="+Units,
                 "steerFlip="+(InvertSteer?1:0),"steerScale="+SteeringScale,"compare="+(Compare?1:0),
                 "engine="+(ShowEngine?1:0),"gAndFuel="+(ShowGAndFuel?1:0),"steerCurve="+Steering.Curve};
+            lines.Add("travel="+(ShowTravel?1:0));
             foreach(var pair in Steering.Overrides)lines.Add("lock."+pair.Key+"="+pair.Value);
+            foreach(var pair in Revs.Overrides)lines.Add("rpm."+pair.Key+"="+pair.Value);
             File.WriteAllLines(pathName,lines);
             return true;
         }catch(IOException){return false;}catch(UnauthorizedAccessException){return false;}
@@ -246,6 +254,7 @@ internal sealed partial class Window : Form {
         unlock.MouseMove+=delegate{if(prefs.Locked&&unlock.Visible)SetHot(true,false);};
         unlock.MouseLeave+=delegate{if(prefs.Locked)SetHot(false,false);};
         painter.Steering=prefs.Steering;
+        painter.Revs=prefs.Revs;
         feed.RawClutch=prefs.RawClutch;feed.Units=prefs.Units;
         feed.InvertSteer=prefs.InvertSteer;feed.SteerRange=prefs.SteeringScale/1000f;
         history.Assists.Enabled=prefs.Compare;
@@ -300,7 +309,7 @@ internal sealed partial class Window : Form {
     void LayoutHud(bool persist){
         var screen=Target();Rectangle r=screen.WorkingArea;
         if(r.Width<=0||r.Height<=0)return;
-        layout=new HudLayout(prefs.Wide,prefs.Panel,prefs.Locked,prefs.Compare,prefs.ShowEngine,prefs.ShowGAndFuel);
+        layout=new HudLayout(prefs.Wide,prefs.Panel,prefs.Locked,prefs.Compare,prefs.ShowEngine,prefs.ShowGAndFuel,prefs.ShowTravel);
         Rectangle bounds=Prefs.Fit(screen.Bounds,r,layout,Docking.Zoom,Docking.X,Docking.Y,out scale);
         Size size=bounds.Size;Point loc=bounds.Location;
         SetHot(false,false,false);
@@ -444,6 +453,25 @@ internal sealed partial class Window : Form {
             map.SetLock(car,(int)input.Value);Save();Redraw();
         },map.IsManual(car));
     }
+    void RevMenu(ToolStripItemCollection items){
+        var f=history.Last;
+        var car=f.Car;
+        int target=prefs.Revs.Target(f),automatic=prefs.Revs.Target(f,true);
+        var root=Entry(items,"转速条满格 · "+(target>0?target+" RPM":"待识别"),null);
+        if(!RevScale.CanSet(car)){root.Enabled=false;return;}
+        var list=root.DropDownItems;
+        Entry(list,car.Name,null).Enabled=false;
+        Entry(list,"恢复默认 · "+(automatic>0?automatic+" RPM":"车型最高转速"),delegate{
+            prefs.Revs.Set(car,0);Save();Redraw();
+        },!prefs.Revs.Manual(car));
+        int max=f.MaxRpm>=2000?f.MaxRpm:20000;
+        var input=new NumericUpDown{Minimum=2000,Maximum=max,Increment=50,
+            Value=Math.Min(max,target>=2000?target:7000),Width=110};
+        list.Add(new ToolStripControlHost(input));
+        Entry(list,"仅应用到这款车",delegate{
+            prefs.Revs.Set(car,(int)input.Value);Save();Redraw();
+        },prefs.Revs.Manual(car));
+    }
     void Demo(){
         sim=!sim;history.Clear();simStart=clock.Elapsed.TotalSeconds;hiddenByUser=false;
         if(sim)for(int i=150;i>0;i--)history.Push(Sample.Simulate(-i/30.0));
@@ -472,7 +500,9 @@ internal sealed partial class Window : Form {
         for(int i=0;i<3;i++){int k=i;Entry(modes.DropDownItems,new[]{"全部","踏板与转向","仅四轮数据"}[k],delegate{SetPanel(k);},prefs.Panel==k);}
         Entry(m,"显示当前与上圈同位置车速",ToggleCompare,prefs.Compare);
         Entry(m,"显示挡位与转速",delegate{prefs.ShowEngine=!prefs.ShowEngine;LayoutHud(true);},prefs.ShowEngine);
+        RevMenu(m);
         Entry(m,"显示 G 值与燃油",delegate{prefs.ShowGAndFuel=!prefs.ShowGAndFuel;LayoutHud(true);},prefs.ShowGAndFuel);
+        Entry(m,"显示悬挂行程",delegate{prefs.ShowTravel=!prefs.ShowTravel;LayoutHud(true);},prefs.ShowTravel);
         var size=Entry(m,"缩放　"+Docking.Zoom+"%",null);
         foreach(int i in new[]{65,75,85,100,115,130,155,180,200}){int k=i;Entry(size.DropDownItems,k+"%",delegate{Docking.Zoom=k;LayoutHud(true);},Docking.Zoom==k);}
         var positions=Entry(m,"快速定位",null).DropDownItems;

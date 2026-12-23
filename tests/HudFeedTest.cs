@@ -142,6 +142,31 @@ internal static class HudFeedTest {
             }
         }
     }
+    static void RaceFlags(){
+        var id=Guid.NewGuid();
+        using(var m=new Pages(id))
+        using(var f=new Feed(Prefix(id))){
+            var h=new History();var n=h.Notice;
+            Expect(f,0,Mode.Waiting);
+            m.G.Write(1224,7);
+            h.Push(m.Read(f,.1,Mode.Live));Check(!n.Visible,"baseline is silent");
+            m.G.Write(1224,2);m.G.Write(1508,1);
+            h.Push(m.Read(f,.2,Mode.Live));Check(n.Label=="S2 黄旗","sector yellow");
+            m.G.Write(1512,1);
+            h.Push(m.Read(f,.3,Mode.Live));Check(n.Label=="S2 / S3 黄旗","two sectors");
+            for(int i=1;i<=31;i++)h.Push(m.Read(f,.3+i*.1,Mode.Live));
+            Check(!n.Visible,"same signal does not refresh");
+            m.G.Write(1224,0);m.G.Write(1508,0);m.G.Write(1512,0);
+            h.Push(m.Read(f,3.5,Mode.Live));Check(n.Kind==RaceFlag.Cleared,"no invented green");
+            m.G.Write(1520,1);h.Push(m.Read(f,3.6,Mode.Live));Check(n.Kind==RaceFlag.Green,"explicit green");
+            m.G.Write(1520,0);m.G.Write(1500,1);
+            h.Push(m.Read(f,3.7,Mode.Live));Check(n.Label=="黄旗","yellow");
+            m.G.Write(1528,1);
+            h.Push(m.Read(f,3.8,Mode.Live));Check(n.Kind==RaceFlag.Red,"red priority");
+            m.G.Write(4,3);h.Push(m.Read(f,3.9,Mode.Paused));Check(!n.Visible,"pause clears");
+            m.G.Write(4,2);h.Push(m.Read(f,4,Mode.Live));Check(!n.Visible,"resume baseline");
+        }
+    }
     static void DynamicsTelemetry(){
         var id=Guid.NewGuid();
         using(var m=new Pages(id))
@@ -478,6 +503,7 @@ internal static class HudFeedTest {
                 Child(Guid.ParseExact(args[1],"N"),args[2]);return 0;
             }
             Reading();Console.WriteLine("PASS raw offsets, wheel order, inversion, invalid data, status and timeout");
+            RaceFlags();Console.WriteLine("PASS flag transitions, sector masks, expiry, pause and resume");
             DynamicsTelemetry();Console.WriteLine("PASS G axes, litres, fuel estimates, empty tank, refuel and stale data");
             EngineTelemetry();Console.WriteLine("PASS reverse, neutral, forward gears, engine off, rev range, car changes and loss of signal");
             InputsAndTelemetry();Console.WriteLine("PASS steering calibration, intervention signals vs selectors, pressures, brake temperatures and lap identity");

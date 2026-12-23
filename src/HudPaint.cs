@@ -9,6 +9,7 @@ using System.Globalization;
 namespace KerbPulse {
 internal sealed partial class PaintHUD : IDisposable {
     public SteeringMap Steering=new SteeringMap();
+    public RevScale Revs=new RevScale();
     public bool LockHot,MenuHot;
 
     // Single logical coordinate system for the rendered HUD and its native hit targets.
@@ -21,9 +22,10 @@ internal sealed partial class PaintHUD : IDisposable {
     internal const int TcY=110,AbsY=140;
     const int EngineHeight=40;
     static int InputsEnd(bool compare,bool engine){return SpeedTop+(compare?SpeedHeight:0)+(engine?EngineHeight:0);}
-    public static int Height(int panel,bool locked,bool compare=true,bool engine=true,bool gAndFuel=true){
+    static int AxleSize(bool showTravel){return showTravel?AxleHeight:68;}
+    public static int Height(int panel,bool locked,bool compare=true,bool engine=true,bool gAndFuel=true,bool showTravel=false){
         return (panel==Chassis?HeaderHeight:InputsEnd(compare,engine)+(gAndFuel?HudLayout.StripHeight:0))
-            +(panel==Pedals?0:2*AxleHeight)+(locked?0:Footer);
+            +(panel==Pedals?0:2*AxleSize(showTravel))+(locked?0:Footer);
     }
     static Color C(int rgb){return Color.FromArgb(unchecked((int)0xff000000)|rgb);}
     // A matte instrument face. Vivid ink is reserved for the corresponding signal.
@@ -241,14 +243,13 @@ internal sealed partial class PaintHUD : IDisposable {
         Text("RPM",right,y+1,13,label,Code,2);
     }
     void Tachometer(Sample f,int x,int y,int width,int height){
-        float fraction=f.RevFraction;
-        if(float.IsNaN(fraction))return;
-        // A fixed 20-segment scale is a tachometer, not a recommendation to shift.
+        int lit=Revs.Lights(f);
+        if(lit<0)return;
         const int segments=20;
         float step=width/(float)segments;
-        int lit=(int)Math.Floor(fraction*segments);
+        bool highlight=lit==20&&f.Gear>0&&f.Pedal[0]>.25f&&f.Pedal[1]<.05f;
         for(int i=0;i<segments;i++)
-            Rect(x+i*step,y,step-1.5f,height,i>=lit?track:i<16?travel:gold);
+            Rect(x+i*step,y,step-1.5f,height,i>=lit?track:highlight||i>=15?signalRed:i>=9?gold:travel);
     }
     void EngineRow(Sample f,int top){
         GearTile(f,Edge,top+4,34,32);
@@ -317,8 +318,11 @@ internal sealed partial class PaintHUD : IDisposable {
         SteeringReadout(f,degrees,out percent,out angle);
         Text(angle,WheelX,222,16,gold,Chinese,1);
         Text("−5 s",Edge,222,12,soft,Heavy);
-        Text("转向",96,222,12,gold,Chinese);
-        Number(percent,176,221,14,gold,52);
+        if(hist.Notice.Visible)FlagBanner(hist.Notice,134,211);
+        else{
+            Text("转向",96,222,12,gold,Chinese);
+            Number(percent,176,221,14,gold,52);
+        }
         Text("现在",PlotRight,222,12,soft,Caption,2);
         if(hist.Assists.Enabled)Comparison(hist);
     }
@@ -363,11 +367,11 @@ internal sealed partial class PaintHUD : IDisposable {
     static string Value(bool active,float value,bool tenths){
         return active&&!float.IsNaN(value)?value.ToString(tenths?"0.0":"0",CultureInfo.InvariantCulture):"—";
     }
-    void Corner(History hist,int k,int x,int y,int w){
+    void Corner(History hist,int k,int x,int y,int w,bool showTravel){
+        if(!showTravel)y+=3;
         Sample f=hist.Last;
         string temp=Value(f.Active,f.Temp[k],false);
         string rotor=Value(f.Active,f.BrakeTemp[k],false);
-        string mm=Value(f.Active,f.Travel[k],true);
         string psi=Value(f.Active,f.Pressure[k],true);
         int end=x+w;
         Text(positions[k],x,y+19,17,label,Code);
@@ -377,20 +381,23 @@ internal sealed partial class PaintHUD : IDisposable {
         Number(temp+(temp=="—"?"":"°"),x+60,y+41,15,rubber,36);
         Text("盘温",x+68,y+42,11.5f,label,Caption);
         Number(rotor+(rotor=="—"?"":"°"),end,y+41,15,white,40);
+        if(!showTravel)return;
+        string mm=Value(f.Active,f.Travel[k],true);
         Text("行程",x,y+62,11.5f,label,Caption);
         Line(x+28,y+69,x+64,y+69,edge);
         if(f.Active)Trace(hist,k+3,x+28,y+52,36,17,travel);
         Number(mm,end-25,y+61,15,travel,w-94);
         Text("mm",end,y+63,12,label,Heavy,2);
     }
-    void Wheels(History hist,int y,float scale){
+    void Wheels(History hist,int y,float scale,bool showTravel){
         const int width=132;
-        Car(scale,y+AxleHeight);
+        int axle=AxleSize(showTravel);
+        Car(scale,y+axle);
         for(int i=0;i<2;i++){
             int x=i==0?Edge:End-width;
-            Corner(hist,i,x,y,width);
-            Line(x,y+AxleHeight,x+width,y+AxleHeight,edge);
-            Corner(hist,i+2,x,y+AxleHeight,width);
+            Corner(hist,i,x,y,width,showTravel);
+            Line(x,y+axle,x+width,y+axle,edge);
+            Corner(hist,i+2,x,y+axle,width,showTravel);
         }
     }
     public void Render(Graphics canvas,History history,float scale,bool locked,int panel,int alpha){
@@ -422,7 +429,7 @@ internal sealed partial class PaintHUD : IDisposable {
                     next+=HudLayout.StripHeight;
                     Line(Edge,next,End,next,edge);
                 }
-                if(panel!=Pedals)Wheels(history,next,scale);
+                if(panel!=Pedals)Wheels(history,next,scale,layout.Travel);
             }
             if(!locked&&!layout.Wide){
                 int y=height-Footer;

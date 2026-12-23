@@ -7,17 +7,20 @@ namespace KerbPulse {
 internal struct HudLayout {
     public const int Wing=264,Driver=872,TyreCentre=224,StripHeight=108;
     public const int Side=168;
-    public readonly bool Wide,Locked,Engine,GAndFuel;
+    public readonly bool Wide,Locked,Engine,GAndFuel,Travel;
+    public readonly int WingWidth;
     public readonly int Panel,Width,Height,CoreX,CoreWidth;
     public readonly Rectangle Button,Menu;
-    public HudLayout(bool wide,int panel,bool locked,bool compare,bool engine=true,bool gAndFuel=true){
+    public HudLayout(bool wide,int panel,bool locked,bool compare,bool engine=true,bool gAndFuel=true,bool travel=false){
         Wide=wide;Panel=panel;Locked=locked;
         Engine=engine&&panel!=PaintHUD.Chassis;
         GAndFuel=gAndFuel&&panel!=PaintHUD.Chassis;
-        CoreX=(panel==PaintHUD.Pedals?0:Wing)+(GAndFuel?Side:0);
+        Travel=travel&&panel!=PaintHUD.Pedals;
+        WingWidth=panel==PaintHUD.Pedals?0:Travel?Wing:184;
+        CoreX=WingWidth+(GAndFuel?Side:0);
         CoreWidth=panel==PaintHUD.Chassis?TyreCentre:Driver;
         Width=wide?CoreWidth+2*CoreX:PaintHUD.Width;
-        Height=wide?StripHeight+(locked?0:PaintHUD.HeaderHeight):PaintHUD.Height(panel,locked,compare,Engine,GAndFuel);
+        Height=wide?StripHeight+(locked?0:PaintHUD.HeaderHeight):PaintHUD.Height(panel,locked,compare,Engine,GAndFuel,Travel);
         Button=locked&&wide?new Rectangle(CoreX+CoreWidth-48,0,48,40):
             locked?new Rectangle(Width-84,0,80,40):new Rectangle(Width-112,0,68,40);
         Menu=locked?Rectangle.Empty:new Rectangle(Width-44,0,44,40);
@@ -37,8 +40,8 @@ internal sealed partial class PaintHUD {
         var state=g.Save();
         if(!layout.Locked)g.TranslateTransform(0,HeaderHeight);
         if(layout.Panel!=Pedals){
-            StripTyres(hist,0,0);
-            StripTyres(hist,layout.Width-HudLayout.Wing,1);
+            StripTyres(hist,0,0,layout);
+            StripTyres(hist,layout.Width-layout.WingWidth,1,layout);
         }
         if(layout.GAndFuel){
             GDisplay(hist.Last,layout.CoreX-HudLayout.Side,0);
@@ -74,13 +77,13 @@ internal sealed partial class PaintHUD {
         Pad(x-7,19,14,10,2,white);
         Rect(x-1,22,2,4,asphalt);
     }
-    void StripTyres(History hist,int x,int side){
+    void StripTyres(History hist,int x,int side,HudLayout layout){
         Sample f=hist.Last;
-        Rect(x,0,HudLayout.Wing,HudLayout.StripHeight,Color.FromArgb(opacity*2/3,strip));
+        Rect(x,0,layout.WingWidth,HudLayout.StripHeight,Color.FromArgb(opacity*2/3,strip));
         Text("psi",x+80,19,14,label,Heavy,2);
         Text("胎芯",x+126,20,14,label,Chinese,2);
         Text("盘温",x+174,20,14,label,Chinese,2);
-        Text("行程 mm",x+254,20,14,label,Chinese,2);
+        if(layout.Travel)Text("行程 mm",x+254,20,14,label,Chinese,2);
         for(int row=0;row<2;row++){
             int i=side+row*2,y=50+row*35;
             Text(positions[i],x+10,y+1,16,label,Code);
@@ -88,6 +91,7 @@ internal sealed partial class PaintHUD {
             string temp=Value(f.Active,f.Temp[i],false),disc=Value(f.Active,f.BrakeTemp[i],false);
             Number(temp=="—"?temp:temp+"°",x+126,y,18,rubber,40);
             Number(disc=="—"?disc:disc+"°",x+174,y,18,white,45);
+            if(!layout.Travel)continue;
             if(f.Active)Trace(hist,i+3,x+179,y-13,27,18,travel);
             Number(Value(f.Active,f.Travel[i],true),x+254,y,17,travel,44);
         }
@@ -112,12 +116,26 @@ internal sealed partial class PaintHUD {
     void StripSpeed(History hist,bool engine){
         const int center=HudLayout.Driver/2;
         var a=hist.Assists;var f=hist.Last;
+        bool notice=hist.Notice.Visible;
+        if(notice)FlagBanner(hist.Notice,center,2);
         if(!f.Active||(!a.Enabled&&!engine)){
-            StripIdentity(f,center,39);return;
+            StripIdentity(f,center,notice?48:39);return;
         }
         bool speed=!float.IsNaN(f.SpeedKmh);
         string kmh=speed?Math.Round(f.SpeedKmh).ToString("0"):"—";
-        if(engine){
+        if(notice&&engine){
+            GearTile(f,center-80,26,40,42);
+            if(a.Enabled){
+                Number(kmh,center+40,37,29,white,68);
+                Text("km/h",center+80,40,12,label,Heavy,2);
+            }
+            RpmValue(f,center+80,a.Enabled?60:47,18,68);
+            Tachometer(f,center-80,71,160,6);
+            if(!a.Enabled)return;
+        }else if(notice){
+            Number(kmh,center+32,49,38,white,84);
+            Text("km/h",center+80,55,14,label,Heavy,2);
+        }else if(engine){
             // Keep the original pedal columns and lap comparison fixed while changing gear.
             GearTile(f,center-80,7,46,53);
             if(a.Enabled){
@@ -137,12 +155,14 @@ internal sealed partial class PaintHUD {
             Text("km/h",center,59,14,label,Heavy,1);
             Line(center-80,71,center+80,71,edge);
         }
+        if(notice)g.TranslateTransform(0,4);
         if(a.Matched&&speed){
             Text(a.PreviousTimed?"上圈":"参考",center-79,88,14,label,Chinese);
             Number(Math.Round(a.PrevSpeedKmh).ToString("0"),center-9,87,20,white,40);
             Text("Δ",center+6,88,16,label,Heavy);
             Number(SpeedDelta(f.SpeedKmh,a.PrevSpeedKmh),center+79,87,22,white,56);
         }else Text(a.PendingLabel(f),center,88,14,label,Chinese,1);
+        if(notice)g.TranslateTransform(0,-4);
     }
     void StripGrid(Rectangle plot,bool steering){
         for(int i=0;i<=5;i++){

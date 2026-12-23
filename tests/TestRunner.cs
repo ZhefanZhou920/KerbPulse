@@ -28,9 +28,16 @@ internal static class TestRunner {
             copy.Wide=false;copy.ShowEngine=false;copy.ShowGAndFuel=false;copy.Locked=false;copy.RawClutch=true;
             copy.InvertSteer=true;copy.SteeringScale=850;copy.Compare=false;
             copy.Steering.Curve=16;copy.Steering.SetLock(car,760);
+            copy.Revs.Set(car,6850);
+            copy.ShowTravel=true;
             if(!copy.Save()||!File.Exists(current)||File.ReadAllText(old)!=fixture)
                 throw new Exception("Writing the new settings must leave the old file intact");
             var readBack=Prefs.Read(dir);
+            if(defaults.ShowTravel||migrated.ShowTravel||!readBack.ShowTravel)throw new Exception("Travel setting");
+            var rev=Sample.Simulate(0);
+            if(readBack.Revs.Target(rev)!=6850||readBack.Revs.Target(rev,true)!=7000)throw new Exception("Saved RPM scale");
+            rev.Car=Gt3Catalog.Find("bmw_m4_gt3");
+            if(readBack.Revs.Target(rev)!=8000)throw new Exception("Separate RPM scales");
             if(!defaults.ShowGAndFuel||!migrated.ShowGAndFuel||readBack.ShowGAndFuel)throw new Exception("G and fuel settings");
             if(readBack.Steering.Curve!=16||readBack.Steering.Total(car)!=760)throw new Exception("Steering settings");
             File.WriteAllText(current,"steerCurve=-1\nlock.ferrari_296_gt3=4\nlock.fake=650\n");

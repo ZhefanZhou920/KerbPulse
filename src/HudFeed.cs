@@ -12,6 +12,7 @@ internal sealed class Sample {
     public float RawSteer=float.NaN,Steer=float.NaN,SpeedKmh=float.NaN,Progress=float.NaN;
     public bool? AbsActive,TcActive,ValidLap;
     public bool RepeatedPacket;
+    public FlagState Flags;
     public int AbsLevel=-1,TcLevel=-1,Lap=-1,LapTimeMs=-1;
     // Normalised once at the shared-memory boundary. Reverse = -1, neutral = 0.
     public int? Gear;
@@ -78,6 +79,8 @@ internal sealed class Sample {
         f.Gear=f.SpeedKmh<148?2:f.SpeedKmh<183?3:4;
         f.Rpm=(int)Math.Round(f.SpeedKmh*(f.Gear==2?49:f.Gear==3?40:33));
         f.MaxRpm=8000;
+        if(t>=0)f.Flags=new FlagState{Kind=p<1?RaceFlag.None:p<5?RaceFlag.Yellow:RaceFlag.Green,
+            Sectors=p<1||p>=5?0:p<3?2:6};
         f.LateralG=(float)(3.1*steer);
         f.LongitudinalG=(float)(.52*gas-1.48*brake);
         f.TankSize=110;f.FuelPerLap=3.24f;
@@ -213,6 +216,7 @@ internal sealed class Feed : IDisposable {
                 float laps=graph.ReadSingle(1412);
                 if(laps>0&&laps<1000)f.AccFuelLaps=laps;
             }
+            f.Flags=FlagState.Read(graph);
             if(graphicsPacket!=graph.ReadInt32(0))return null;
             // ACC accG is already in g. Skip vertical Y so bumps don't inflate planar G.
             float x=Read(44),z=Read(52),fuel=Read(12);
@@ -272,12 +276,14 @@ internal sealed class Feed : IDisposable {
     }
 }
 internal sealed class History {
+    public readonly FlagNotice Notice=new FlagNotice();
     public readonly AssistWindow Assists=new AssistWindow();
     public readonly Queue<Sample> Items=new Queue<Sample>(360);
     public Sample Last=new Sample(0,Mode.Waiting);
     public void ClearTraces(){Items.Clear();}
-    public void Clear(){ClearTraces();Assists.Clear();}
+    public void Clear(){ClearTraces();Assists.Clear();Notice.Reset();}
     public void Push(Sample now){
+        Notice.Update(Last,now);
         if(!now.Active||now.Time-Last.Time>.45||now.Time<Last.Time||now.Model!=Last.Model||
            now.SessionKey!=Last.SessionKey||(now.Status==Mode.Demo)!=(Last.Status==Mode.Demo))ClearTraces();
         if(now.Active){
