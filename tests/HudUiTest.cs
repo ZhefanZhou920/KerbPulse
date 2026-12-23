@@ -15,6 +15,14 @@ internal static class HudUiTest {
         };
         foreach(var display in displays){
             Rectangle work=Rectangle.FromLTRB(display.Left+32,display.Top,display.Right,display.Bottom-32);
+            foreach(float s in new[]{.5f,1f,2f}){
+                var bar=new Rectangle(work.Left,work.Bottom-108,work.Width,108);
+                var above=FlagPopup.Place(bar,work,s);
+                bar.Y=work.Top;
+                var below=FlagPopup.Place(bar,work,s);
+                if(!work.Contains(above)||above.Bottom>=work.Bottom-108||!work.Contains(below)||below.Top<=bar.Bottom)
+                    throw new Exception("Flag popup placement");
+            }
             foreach(bool wide in new[]{true,false})
             foreach(int zoom in new[]{65,100,180,200})
             for(int panel=0;panel<3;panel++)
@@ -288,6 +296,17 @@ internal sealed partial class Window {
             if(!shown||menuOpen)throw new Exception("Menu not usable");
         }
         TestMatchedLapSwitch();
+        var before=Bounds;
+        history.Push(Sample.Simulate(0));history.Push(Sample.Simulate(1.1));
+        Redraw();Application.DoEvents();
+        if(!popup.Visible||Bounds!=before||popup.Bounds.IntersectsWith(Bounds)||
+           (Native.GetWindowLong(popup.Handle,-20)&Native.Through)==0)throw new Exception("Independent flag window");
+        CheckNoActivate(popup.Handle);
+        ToggleVisible();if(popup.Visible)throw new Exception("Flag left behind");
+        ToggleVisible();
+        history.Push(new Sample(2,Mode.Paused));Redraw();
+        if(popup.Visible)throw new Exception("Flag during pause");
+        Console.WriteLine("PASS separate flag popup, placement, no focus, click-through, hide and pause");
         Demo();
         for(int i=0;i<32;i++)TickHUD();
         if(history.Last.Status!=Mode.Demo||history.Items.Count<30)throw new Exception("Demo");

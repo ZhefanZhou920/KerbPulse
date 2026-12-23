@@ -87,8 +87,19 @@ internal static class HudStripTest {
             change.Status=Mode.Live;change.SessionKey="strip-test";change.Lap=1;change.Progress=.101f;
             change.Flags=new FlagState{Kind=RaceFlag.Yellow,Sectors=6};
             flags.Push(change);
-            using(var alert=Draw(painter,flags,0,true,"strip-flag",stats:true,travel:false)){
-                if(alert.GetPixel(720,10).R<220)throw new Exception("Flag banner above speed");
+            using(var alert=Draw(painter,flags,0,true,null,stats:true,travel:false))
+            using(var banner=new Bitmap(320,52,PixelFormat.Format32bppPArgb))
+            using(var preview=new Bitmap(alert.Width,170,PixelFormat.Format32bppPArgb)){
+                using(var c=Graphics.FromImage(banner))painter.RenderPopup(c,banner.Size,flags.Notice);
+                if(banner.GetPixel(51,21).R<220)throw new Exception("Yellow popup");
+                using(var c=Graphics.FromImage(preview)){
+                    c.DrawImageUnscaled(banner,(alert.Width-320)/2,0);
+                    c.DrawImageUnscaled(alert,0,62);
+                }
+                preview.Save(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"strip-flag.png"),ImageFormat.Png);
+                flags.Notice.Reset();
+                using(var plain=Draw(painter,flags,0,true,null,stats:true,travel:false))
+                    EqualCrop(alert,plain,0,0,alert.Width);
             }
             var h=Stint(5.35);
             using(var full=Draw(painter,h,0,true,"strip-basic"))

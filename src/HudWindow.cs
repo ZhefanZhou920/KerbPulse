@@ -15,7 +15,7 @@ using System.Reflection;
 [assembly: AssemblyTitle("KerbPulse · ACC HUD")]
 [assembly: AssemblyProduct("KerbPulse")]
 [assembly: AssemblyDescription("Read-only ACC telemetry HUD with G-meter and fuel estimates")]
-[assembly: AssemblyVersion("1.7.0.0")]
+[assembly: AssemblyVersion("1.7.1.0")]
 namespace KerbPulse {
 internal static class Native {
     public const int Layer=0x80000, Tool=0x80, Through=0x20, NoActivate=0x08000000;
@@ -237,6 +237,7 @@ internal sealed partial class Window : Form {
     readonly NotifyIcon tray=new NotifyIcon();
     readonly Icon appIcon;
     readonly UnlockButton unlock;
+    readonly FlagPopup popup=new FlagPopup();
     Prefs prefs;
     HudLayout layout;
     Prefs.Placement Docking {get{return prefs.Current;}}
@@ -297,7 +298,7 @@ internal sealed partial class Window : Form {
     protected override void OnVisibleChanged(EventArgs e){
         base.OnVisibleChanged(e);
         if(!initDone||closing)return;
-        if(!Visible){SetHot(false,false,false);unlock.Hide();}
+        if(!Visible){SetHot(false,false,false);unlock.Hide();popup.Hide();}
         else Redraw();
     }
     void Notice(string s){if(!testing&&tray.Visible)tray.ShowBalloonTip(4000,"KerbPulse",s,ToolTipIcon.Info);}
@@ -347,6 +348,9 @@ internal sealed partial class Window : Form {
         painter.Render(surface.Canvas,history,scale,layout,prefs.Alpha);
         bool ok=surface.Present(Handle,Location);
         if(ok&&showUnlock)ok=unlock.Present(this,surface,layout.ButtonBounds(scale));
+        if(ok&&initDone&&Visible&&layout.Wide&&history.Notice.Visible)
+            ok=popup.Present(this,history.Notice,scale);
+        else if(popup.Visible)popup.Hide();
         if(!ok&&!warned){warned=true;Notice("浮窗绘制异常。请双击托盘图标解锁，或重启面板。");}
     }
     void CheckAutoLock(Sample s){
@@ -547,6 +551,7 @@ internal sealed partial class Window : Form {
         if(editDrag){
             Point pt=Cursor.Position;
             Native.SetWindowPos(Handle,IntPtr.Zero,origin.X+pt.X-dragStart.X,origin.Y+pt.Y-dragStart.Y,0,0,0x15);
+            if(popup.Visible)popup.Present(this,history.Notice,scale);
         }else if(!prefs.Locked&&!menuOpen){
             bool button=layout.ButtonBounds(scale).Contains(e.Location);
             SetHot(button,!button&&layout.MenuBounds(scale).Contains(e.Location));
@@ -588,7 +593,7 @@ internal sealed partial class Window : Form {
     protected override void Dispose(bool disposing){
         if(disposing&&!closing)closing=true;
         if(disposing){
-            timer.Dispose();tray.Visible=false;tray.Dispose();menu.Dispose();feed.Dispose();unlock.Dispose();
+            timer.Dispose();tray.Visible=false;tray.Dispose();menu.Dispose();feed.Dispose();unlock.Dispose();popup.Dispose();
             if(surface!=null)surface.Dispose();painter.Dispose();if(appIcon!=null)appIcon.Dispose();
         }
         base.Dispose(disposing);

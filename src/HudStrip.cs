@@ -116,26 +116,12 @@ internal sealed partial class PaintHUD {
     void StripSpeed(History hist,bool engine){
         const int center=HudLayout.Driver/2;
         var a=hist.Assists;var f=hist.Last;
-        bool notice=hist.Notice.Visible;
-        if(notice)FlagBanner(hist.Notice,center,2);
         if(!f.Active||(!a.Enabled&&!engine)){
-            StripIdentity(f,center,notice?48:39);return;
+            StripIdentity(f,center,39);return;
         }
         bool speed=!float.IsNaN(f.SpeedKmh);
         string kmh=speed?Math.Round(f.SpeedKmh).ToString("0"):"—";
-        if(notice&&engine){
-            GearTile(f,center-80,26,40,42);
-            if(a.Enabled){
-                Number(kmh,center+40,37,29,white,68);
-                Text("km/h",center+80,40,12,label,Heavy,2);
-            }
-            RpmValue(f,center+80,a.Enabled?60:47,18,68);
-            Tachometer(f,center-80,71,160,6);
-            if(!a.Enabled)return;
-        }else if(notice){
-            Number(kmh,center+32,49,38,white,84);
-            Text("km/h",center+80,55,14,label,Heavy,2);
-        }else if(engine){
+        if(engine){
             // Keep the original pedal columns and lap comparison fixed while changing gear.
             GearTile(f,center-80,7,46,53);
             if(a.Enabled){
@@ -155,14 +141,12 @@ internal sealed partial class PaintHUD {
             Text("km/h",center,59,14,label,Heavy,1);
             Line(center-80,71,center+80,71,edge);
         }
-        if(notice)g.TranslateTransform(0,4);
         if(a.Matched&&speed){
             Text(a.PreviousTimed?"上圈":"参考",center-79,88,14,label,Chinese);
             Number(Math.Round(a.PrevSpeedKmh).ToString("0"),center-9,87,20,white,40);
             Text("Δ",center+6,88,16,label,Heavy);
             Number(SpeedDelta(f.SpeedKmh,a.PrevSpeedKmh),center+79,87,22,white,56);
         }else Text(a.PendingLabel(f),center,88,14,label,Chinese,1);
-        if(notice)g.TranslateTransform(0,-4);
     }
     void StripGrid(Rectangle plot,bool steering){
         for(int i=0;i<=5;i++){
