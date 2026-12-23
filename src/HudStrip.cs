@@ -6,16 +6,18 @@ namespace KerbPulse {
 // click-through lock window. Removing the outer tables keeps the speed on axis.
 internal struct HudLayout {
     public const int Wing=264,Driver=872,TyreCentre=224,StripHeight=108;
-    public readonly bool Wide,Locked,Engine;
+    public const int Side=168;
+    public readonly bool Wide,Locked,Engine,GAndFuel;
     public readonly int Panel,Width,Height,CoreX,CoreWidth;
     public readonly Rectangle Button,Menu;
-    public HudLayout(bool wide,int panel,bool locked,bool compare,bool engine=true){
+    public HudLayout(bool wide,int panel,bool locked,bool compare,bool engine=true,bool gAndFuel=true){
         Wide=wide;Panel=panel;Locked=locked;
         Engine=engine&&panel!=PaintHUD.Chassis;
-        CoreX=panel==PaintHUD.Pedals?0:Wing;
+        GAndFuel=gAndFuel&&panel!=PaintHUD.Chassis;
+        CoreX=(panel==PaintHUD.Pedals?0:Wing)+(GAndFuel?Side:0);
         CoreWidth=panel==PaintHUD.Chassis?TyreCentre:Driver;
         Width=wide?CoreWidth+2*CoreX:PaintHUD.Width;
-        Height=wide?StripHeight+(locked?0:PaintHUD.HeaderHeight):PaintHUD.Height(panel,locked,compare,Engine);
+        Height=wide?StripHeight+(locked?0:PaintHUD.HeaderHeight):PaintHUD.Height(panel,locked,compare,Engine,GAndFuel);
         Button=locked&&wide?new Rectangle(CoreX+CoreWidth-48,0,48,40):
             locked?new Rectangle(Width-84,0,80,40):new Rectangle(Width-112,0,68,40);
         Menu=locked?Rectangle.Empty:new Rectangle(Width-44,0,44,40);
@@ -37,6 +39,10 @@ internal sealed partial class PaintHUD {
         if(layout.Panel!=Pedals){
             StripTyres(hist,0,0);
             StripTyres(hist,layout.Width-HudLayout.Wing,1);
+        }
+        if(layout.GAndFuel){
+            GDisplay(hist.Last,layout.CoreX-HudLayout.Side,0);
+            FuelDisplay(hist.Last,layout.CoreX+layout.CoreWidth,0);
         }
         g.TranslateTransform(layout.CoreX,0);
         if(layout.Panel==Chassis){

@@ -25,12 +25,13 @@ internal static class TestRunner {
                 throw new Exception("Legacy settings were not imported correctly");
             var copy=Prefs.Read(dir);
             copy.Current.Zoom=200;copy.Current.X=812;copy.Current.Y=940;copy.Current.Monitor="wide-screen";
-            copy.Wide=false;copy.ShowEngine=false;copy.Locked=false;copy.RawClutch=true;
+            copy.Wide=false;copy.ShowEngine=false;copy.ShowGAndFuel=false;copy.Locked=false;copy.RawClutch=true;
             copy.InvertSteer=true;copy.SteeringScale=850;copy.Compare=false;
             copy.Steering.Curve=16;copy.Steering.SetLock(car,760);
             if(!copy.Save()||!File.Exists(current)||File.ReadAllText(old)!=fixture)
                 throw new Exception("Writing the new settings must leave the old file intact");
             var readBack=Prefs.Read(dir);
+            if(!defaults.ShowGAndFuel||!migrated.ShowGAndFuel||readBack.ShowGAndFuel)throw new Exception("G and fuel settings");
             if(readBack.Steering.Curve!=16||readBack.Steering.Total(car)!=760)throw new Exception("Steering settings");
             File.WriteAllText(current,"steerCurve=-1\nlock.ferrari_296_gt3=4\nlock.fake=650\n");
             var invalid=Prefs.Read(dir);

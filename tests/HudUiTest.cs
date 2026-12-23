@@ -20,12 +20,14 @@ internal static class HudUiTest {
             for(int panel=0;panel<3;panel++)
             foreach(bool locked in new[]{false,true})
             foreach(bool engine in new[]{true,false})
+            foreach(bool stats in new[]{true,false})
             foreach(bool compare in new[]{false,true}){
                 float scale;
-                var layout=new HudLayout(wide,panel,locked,compare,engine);
+                var layout=new HudLayout(wide,panel,locked,compare,engine,stats);
+                if(layout.GAndFuel!=(stats&&panel!=PaintHUD.Chassis))throw new Exception("G and fuel visibility");
                 if(layout.Engine!=(engine&&panel!=PaintHUD.Chassis))
                     throw new Exception("Engine panel visibility");
-                if(!wide&&layout.Height!=PaintHUD.Height(panel,locked,compare,false)+(layout.Engine?40:0))
+                if(!wide&&layout.Height!=PaintHUD.Height(panel,locked,compare,false,false)+(layout.Engine?40:0)+(layout.GAndFuel?108:0))
                     throw new Exception("Engine row size");
                 Rectangle bounds=Prefs.Fit(display,work,layout,zoom,1000,1000,out scale);
                 if(scale<=0||!work.Contains(bounds)||bounds.Right!=work.Right||bounds.Bottom!=work.Bottom)
@@ -43,7 +45,7 @@ internal static class HudUiTest {
                     if(!work.Contains(centered)||Math.Abs(centered.Left+centered.Right-work.Left-work.Right)>1)
                         throw new Exception("Not bottom centre");
                     if(display.Height==1080&&zoom==100&&locked&&
-                       bounds.Size!=new Size(new[]{1400,872,752}[panel],108))
+                       bounds.Size!=new Size(new[]{1400,872,752}[panel]+(layout.GAndFuel?336:0),108))
                         throw new Exception("Strip dimensions");
                 }else if(display.Height==1080&&zoom==100&&bounds.Width!=324)throw new Exception("1080p default size");
                 if(!wide&&display.Height==1080&&zoom==200&&panel==PaintHUD.Pedals&&bounds.Width!=648)
@@ -174,9 +176,19 @@ internal sealed partial class Window {
         foreach(bool wide in new[]{false,true}){
             SetOrientation(wide);
             BuildMenu();
-            ToolStripMenuItem engine=null;
-            foreach(ToolStripItem item in menu.Items)
+            ToolStripMenuItem engine=null,stats=null;
+            foreach(ToolStripItem item in menu.Items){
                 if(item.Text=="显示挡位与转速")engine=(ToolStripMenuItem)item;
+                if(item.Text=="显示 G 值与燃油")stats=(ToolStripMenuItem)item;
+            }
+            if(stats==null||!stats.Checked||!layout.GAndFuel)throw new Exception("Missing G and fuel menu");
+            int w=layout.Width,h=layout.Height;
+            stats.PerformClick();
+            if(layout.GAndFuel||prefs.ShowGAndFuel||layout.Width!=w-(wide?336:0)||layout.Height!=h-(wide?0:108))
+                throw new Exception("Hide G and fuel");
+            stats.PerformClick();
+            if(!layout.GAndFuel||!prefs.ShowGAndFuel||layout.Width!=w||layout.Height!=h)
+                throw new Exception("Show G and fuel");
             if(engine==null||!engine.Checked||!layout.Engine)throw new Exception("Missing engine menu");
             int original=layout.Height;
             engine.PerformClick();

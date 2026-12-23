@@ -17,8 +17,8 @@ internal static class HudStripTest {
         if(!h.Assists.Matched||h.Assists.PrevSpeedKmh!=111)throw new Exception("Mock laps not matched");
         return h;
     }
-    static Bitmap Draw(PaintHUD painter,History h,int panel,bool locked,string name,int alpha=230,bool engine=true){
-        var layout=new HudLayout(true,panel,locked,h.Assists.Enabled,engine);
+    static Bitmap Draw(PaintHUD painter,History h,int panel,bool locked,string name,int alpha=230,bool engine=true,bool stats=false){
+        var layout=new HudLayout(true,panel,locked,h.Assists.Enabled,engine,stats);
         var b=new Bitmap(layout.Width,layout.Height,PixelFormat.Format32bppPArgb);
         using(var g=Graphics.FromImage(b))painter.Render(g,h,1,layout,alpha);
         if(name!=null)b.Save(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,name+".png"),ImageFormat.Png);
@@ -63,8 +63,8 @@ internal static class HudStripTest {
             painter.Steering.Curve=16;
             CheckEngine(painter);
             var h=Stint(5.35);
-            using(var full=Draw(painter,h,0,true,"strip"))
-            using(var drive=Draw(painter,h,1,true,"strip-pedals"))
+            using(var full=Draw(painter,h,0,true,"strip-basic"))
+            using(var drive=Draw(painter,h,1,true,"strip-pedals-basic"))
             using(var tyres=Draw(painter,h,2,true,"strip-tyres")){
                 EqualCrop(full,drive,272,8,856);
                 EqualCrop(full,tyres,0,0,264);
@@ -74,8 +74,25 @@ internal static class HudStripTest {
                    full.GetPixel(323,93).R<200||full.GetPixel(452,38).G<170)
                     throw new Exception("Throttle level, TC lamp or event traces");
             }
-            using(var edit=Draw(painter,h,0,false,"strip-edit")){}
-            using(var wait=Draw(painter,new History(),0,false,"strip-waiting")){}
+            using(var extended=Draw(painter,h,0,true,"strip",stats:true))
+            using(var drive=Draw(painter,h,1,true,"strip-pedals",stats:true))
+            using(var basic=Draw(painter,h,0,true,null)){
+                EqualCrop(extended,basic,432,264,872);
+                EqualCrop(extended,drive,272,8,1192);
+                if(extended.GetPixel(1320,40).R<200||extended.GetPixel(1440,40).R>100)
+                    throw new Exception("Tank capacity bar");
+            }
+            using(var edit=Draw(painter,h,0,false,"strip-edit",stats:true)){}
+            using(var wait=Draw(painter,new History(),0,false,"strip-waiting",stats:true)){
+                if(wait.GetPixel(1320,80).R>100)throw new Exception("Stale fuel gauge");
+            }
+            var high=Stint(5.35);
+            high.Last.LateralG=-3;high.Last.LongitudinalG=0;high.Last.TankSize=float.NaN;
+            high.Last.AccFuelLaps=float.NaN;
+            using(var clipped=Draw(painter,high,0,true,"strip-high-g",stats:true)){
+                if(clipped.GetPixel(278,68).B<200||clipped.GetPixel(1320,40).R>100)
+                    throw new Exception("G dot clamping or unknown capacity");
+            }
             using(var brake=Draw(painter,Stint(1.96),0,true,"strip-brake")){
                 if(brake.GetPixel(591,25).R<200||brake.GetPixel(801,82).G>100||
                    brake.GetPixel(492,80).R<200)throw new Exception("Full braking and ABS");

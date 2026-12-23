@@ -142,6 +142,42 @@ internal static class HudFeedTest {
             }
         }
     }
+    static void DynamicsTelemetry(){
+        var id=Guid.NewGuid();
+        using(var m=new Pages(id))
+        using(var f=new Feed(Prefix(id))){
+            m.P.Write(40,19f);m.P.Write(44,-1.2f);m.P.Write(48,3.5f);m.P.Write(52,.9f);m.P.Write(56,11f);
+            m.G.Write(1280,5);m.G.Write(1284,3.8f);m.G.Write(1288,1);
+            m.G.Write(1408,1);m.G.Write(1412,9.6f);m.G.Write(1416,8.5f);
+            m.S.Write(412,8000);m.S.Write(416,110f);m.S.Write(420,5f);
+            var s=Expect(f,0,Mode.Waiting);
+            Check(float.IsNaN(s.PlanarG)&&float.IsNaN(s.FuelLaps),"waiting for fuel and G");
+            s=m.Read(f,.01,Mode.Live);
+            Near(s.LateralG,-1.2f,"signed lateral G");Near(s.LongitudinalG,.9f,"signed longitudinal G");
+            Near(s.PlanarG,1.5f,"ignore vertical G");Near(s.Fuel,38,"litres");
+            Near(s.TankSize,110,"capacity");Near(s.FuelPerLap,3.8f,"per lap");
+            Near(s.FuelLaps,9.6f,"prefer game estimate");
+            m.G.Write(1412,0f);m.P.Write(44,float.NaN);m.P.Write(52,-1.6f);m.S.Write(416,0f);
+            s=m.Read(f,.02,Mode.Live);
+            Near(s.FuelLaps,10,"locally estimated laps");Near(s.LongitudinalG,-1.6f,"independent axis");
+            Check(float.IsNaN(s.PlanarG)&&float.IsNaN(s.TankSize)&&float.IsNaN(s.AccFuelLaps),"optional channels absent");
+            m.G.Write(1284,0f);m.G.Write(1412,float.PositiveInfinity);m.P.Write(52,float.NegativeInfinity);
+            s=m.Read(f,.03,Mode.Live);
+            Check(float.IsNaN(s.LongitudinalG)&&float.IsNaN(s.FuelPerLap)&&float.IsNaN(s.FuelLaps),"no invalid estimates");
+            m.G.Write(1412,4f);m.P.Write(12,-1f);
+            s=m.Read(f,.04,Mode.Live);
+            Check(float.IsNaN(s.Fuel)&&float.IsNaN(s.FuelLaps),"invalid tank reading");
+            m.P.Write(12,0f);s=m.Read(f,.05,Mode.Live);
+            Near(s.Fuel,0,"empty tank");Near(s.FuelLaps,0,"ignore stale estimate when empty");
+            m.G.Write(4,3);s=m.Read(f,.06,Mode.Paused);
+            Check(float.IsNaN(s.Fuel)&&float.IsNaN(s.PlanarG),"pause");
+            m.G.Write(4,2);m.P.Write(12,62f);m.P.Write(44,0f);m.P.Write(52,0f);
+            s=m.Read(f,.07,Mode.Live);
+            Near(s.Fuel,62,"refuel");Near(s.PlanarG,0,"zero G");Near(s.FuelLaps,4,"estimate without consumption");
+            s=Expect(f,1.3,Mode.Stale);
+            Check(float.IsNaN(s.Fuel)&&float.IsNaN(s.PlanarG),"stale");
+        }
+    }
     static void EngineTelemetry(){
         var id=Guid.NewGuid();
         using(var m=new Pages(id))
@@ -442,6 +478,7 @@ internal static class HudFeedTest {
                 Child(Guid.ParseExact(args[1],"N"),args[2]);return 0;
             }
             Reading();Console.WriteLine("PASS raw offsets, wheel order, inversion, invalid data, status and timeout");
+            DynamicsTelemetry();Console.WriteLine("PASS G axes, litres, fuel estimates, empty tank, refuel and stale data");
             EngineTelemetry();Console.WriteLine("PASS reverse, neutral, forward gears, engine off, rev range, car changes and loss of signal");
             InputsAndTelemetry();Console.WriteLine("PASS steering calibration, intervention signals vs selectors, pressures, brake temperatures and lap identity");
             PreviousLapFromPages();Console.WriteLine("PASS previous speed from mapped pages across three laps, gaps, jitter and delayed or frozen lap counts");

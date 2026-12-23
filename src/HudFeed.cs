@@ -16,6 +16,18 @@ internal sealed class Sample {
     // Normalised once at the shared-memory boundary. Reverse = -1, neutral = 0.
     public int? Gear;
     public int Rpm=-1,MaxRpm=-1;
+    public float LateralG=float.NaN,LongitudinalG=float.NaN;
+    public float Fuel=float.NaN,TankSize=float.NaN,FuelPerLap=float.NaN,AccFuelLaps=float.NaN;
+    public float PlanarG {get{
+        return (float)Math.Sqrt(LateralG*LateralG+LongitudinalG*LongitudinalG);
+    }}
+    public float FuelLaps {get{
+        if(!Active||float.IsNaN(Fuel))return float.NaN;
+        if(Fuel==0)return 0;
+        if(AccFuelLaps>0)return AccFuelLaps;
+        float estimate=Fuel/FuelPerLap;
+        return estimate>=0&&estimate<1000?estimate:float.NaN;
+    }}
     public string GearLabel {get{
         if(!Active||!Gear.HasValue)return "—";
         return Gear==-1?"R":Gear==0?"N":Gear.Value.ToString();
@@ -66,6 +78,11 @@ internal sealed class Sample {
         f.Gear=f.SpeedKmh<148?2:f.SpeedKmh<183?3:4;
         f.Rpm=(int)Math.Round(f.SpeedKmh*(f.Gear==2?49:f.Gear==3?40:33));
         f.MaxRpm=8000;
+        f.LateralG=(float)(3.1*steer);
+        f.LongitudinalG=(float)(.52*gas-1.48*brake);
+        f.TankSize=110;f.FuelPerLap=3.24f;
+        f.Fuel=42.6f-(float)((t%900+900)%900)*.025f;
+        f.AccFuelLaps=f.Fuel/f.FuelPerLap;
         f.AbsLevel=3;f.TcLevel=4;
         f.AbsActive=(p>=1.36&&p<1.72)||(p>=1.83&&p<2.13)||(p>=2.24&&p<2.39);
         f.TcActive=(p>=4.96&&p<5.13)||(p>=5.25&&p<5.52);
@@ -152,8 +169,8 @@ internal sealed class Feed : IDisposable {
         if(now<retryAt)return Waiting(now,idle);
         try {
             if(phys==null){
-                phys=Open(prefix+"physics",frame.Length);graph=Open(prefix+"graphics",1412);
-                stat=Open(prefix+"static",0); // Entire read-only view, maxRpm is optional.
+                phys=Open(prefix+"physics",frame.Length);graph=Open(prefix+"graphics",0);
+                stat=Open(prefix+"static",0); // Entire read-only views for optional trailing fields.
                 packet=phys.ReadInt32(0);lastChange=opened=now;moving=false;
             }
             int graphicsPacket=graph.ReadInt32(0);
@@ -190,15 +207,30 @@ internal sealed class Feed : IDisposable {
             f.ValidLap=Flag(graph.ReadInt32(1408));
             f.TcLevel=Level(graph.ReadInt32(1268));
             f.AbsLevel=Level(graph.ReadInt32(1280));
+            float perLap=graph.ReadSingle(1284);
+            if(InRange(perLap,.01f,500))f.FuelPerLap=perLap;
+            if(graph.Capacity>=1416){
+                float laps=graph.ReadSingle(1412);
+                if(laps>0&&laps<1000)f.AccFuelLaps=laps;
+            }
             if(graphicsPacket!=graph.ReadInt32(0))return null;
+            // ACC accG is already in g. Skip vertical Y so bumps don't inflate planar G.
+            float x=Read(44),z=Read(52),fuel=Read(12);
+            if(InRange(x,-50,50))f.LateralG=x;
+            if(InRange(z,-50,50))f.LongitudinalG=z;
+            if(InRange(fuel,0,500))f.Fuel=fuel;
             // ACC physics: two int32s between fuel and steering, from the same stable packet.
             int gear=BitConverter.ToInt32(frame,16),rpm=BitConverter.ToInt32(frame,20);
             if(gear>=0&&gear<=10)f.Gear=gear-1;
             if(rpm>=0&&rpm<=20000)f.Rpm=rpm;
-            // Read just maxRpm, skipping all driver fields. Never infer a redline from the observed peak.
+            // Skip driver fields. Never infer a redline from the observed peak.
             if(stat.Capacity>=416){
                 int maximum=stat.ReadInt32(412);
                 if(maximum>=1000&&maximum<=20000)f.MaxRpm=maximum;
+            }
+            if(stat.Capacity>=420){
+                float capacity=stat.ReadSingle(416);
+                if(InRange(capacity,1,500))f.TankSize=capacity;
             }
             float steer=Read(24),speed=Read(28);
             if(InRange(steer,-12f,12f)){

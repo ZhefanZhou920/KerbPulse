@@ -21,8 +21,9 @@ internal sealed partial class PaintHUD : IDisposable {
     internal const int TcY=110,AbsY=140;
     const int EngineHeight=40;
     static int InputsEnd(bool compare,bool engine){return SpeedTop+(compare?SpeedHeight:0)+(engine?EngineHeight:0);}
-    public static int Height(int panel,bool locked,bool compare=true,bool engine=true){
-        return (panel==Chassis?HeaderHeight:InputsEnd(compare,engine))+(panel==Pedals?0:2*AxleHeight)+(locked?0:Footer);
+    public static int Height(int panel,bool locked,bool compare=true,bool engine=true,bool gAndFuel=true){
+        return (panel==Chassis?HeaderHeight:InputsEnd(compare,engine)+(gAndFuel?HudLayout.StripHeight:0))
+            +(panel==Pedals?0:2*AxleHeight)+(locked?0:Footer);
     }
     static Color C(int rgb){return Color.FromArgb(unchecked((int)0xff000000)|rgb);}
     // A matte instrument face. Vivid ink is reserved for the corresponding signal.
@@ -413,7 +414,15 @@ internal sealed partial class PaintHUD : IDisposable {
                 if(panel!=Chassis)InputPanel(history);
                 if(panel==Full&&!compare)Line(Edge,SpeedTop,End,SpeedTop,edge);
                 if(layout.Engine)EngineRow(history.Last,InputsEnd(compare,false));
-                if(panel!=Pedals)Wheels(history,panel==Full?InputsEnd(compare,layout.Engine):HeaderHeight,scale);
+                int next=panel==Chassis?HeaderHeight:InputsEnd(compare,layout.Engine);
+                if(layout.GAndFuel){
+                    Line(Edge,next,End,next,edge);
+                    GDisplay(history.Last,Edge,next);
+                    FuelDisplay(history.Last,Mid,next);
+                    next+=HudLayout.StripHeight;
+                    Line(Edge,next,End,next,edge);
+                }
+                if(panel!=Pedals)Wheels(history,next,scale);
             }
             if(!locked&&!layout.Wide){
                 int y=height-Footer;
